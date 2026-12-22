@@ -1,0 +1,29 @@
+#!/bin/sh
+
+set -eu
+
+PREFIX="${DESKTOPMOD_PREFIX:-/usr/local/desktopmod}"
+QUEUE="$PREFIX/logs/launch.queue"
+
+mkdir -p "$(dirname "$QUEUE")"
+touch "$QUEUE"
+
+last_lines=0
+while :; do
+  if [ -r "$QUEUE" ]; then
+    line_count=$(wc -l <"$QUEUE" 2>/dev/null | tr -d '[:space:]')
+    line_count=${line_count:-0}
+    if [ "$line_count" -gt "$last_lines" ]; then
+      start=$((last_lines + 1))
+      tail -n +"$start" "$QUEUE" | while IFS= read -r app_id; do
+        app_id=$(printf '%s' "$app_id" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [ -n "$app_id" ] || continue
+        "$PREFIX/bin/desktopmod-open" "$app_id" &
+      done
+      last_lines=$line_count
+    elif [ "$line_count" -lt "$last_lines" ]; then
+      last_lines=$line_count
+    fi
+  fi
+  sleep 1
+done

@@ -1,0 +1,187 @@
+========================================================================
+
+ChromeOsDesktopMod (CHOSDM) - Project Map & Step-by-Step Build Plan
+
+Target Device: hana-rev3 (aarch64, ChromeOS 16267.66.0)
+
+Prefix: /usr/local/desktopmod (isolated, reversible)
+
+Primary Goal: Native Windows/macOS-style clickable desktop icons (Terminal first)
+
+========================================================================
+
+
+
+1. CURRENT VERIFIED STATE (WHAT IS ACTUALLY ON DISK)
+
+------------------------------------------------------------------------
+
+- Environment:
+
+  * Root shell on hana-rev3 (no gcc/clang/wayland-scanner on-device)
+
+  * Available runtimes/tools: /usr/local/bin/python3, /usr/bin/curl, /usr/bin/jq
+
+  * Wayland runtime library present: /usr/lib64/libwayland-client.so.0.22.0
+
+  * Live Wayland socket: /run/chrome/wayland-0 (srw-rw---- chronos:wayland)
+
+  * BusyBox applet suite already present inside /usr/local/desktopmod/bin/
+
+
+
+- Existing Files:
+
+  * /usr/local/desktopmod/bin/desktopmod          (CLI: check, sync, status, uninstall)
+
+  * /usr/local/desktopmod/etc/folders.json        (Tracks Desktop, Tools, pinned)
+
+  * /usr/local/desktopmod/logs/manifest.txt       (Tracked paths; includes applets)
+
+  * /usr/local/desktopmod/logs/sync.lock          (flock concurrency lock)
+
+  * /home/chronos/user/MyFiles/Desktop/Terminal.url (Synced desktop stub)
+
+
+
+- Current folders.json Data:
+
+  * folders.Desktop: ["Terminal.url"]
+
+  * folders.Tools:   ["Terminal"]
+
+  * pinned:          [{ id: "terminal", label: "Terminal", category: "Tools", target: "chrome://terminal", kind: "app" }]
+
+
+
+
+
+2. ARCHITECTURE (KEEP LAYERS DECOUPLED)
+
+------------------------------------------------------------------------
+
+Layer A - State & Manifest (/usr/local/desktopmod/etc/folders.json)
+
+  * Source of truth for Desktop files, Tools, and pinned app metadata.
+
+  * Updated atomically via flock + mktemp + jq + mv.
+
+
+
+Layer B - Action / Launcher Queue (/usr/local/desktopmod/logs/launch.queue)
+
+  * Simple append-only queue so any UI surface (C/Wayland, Python, etc.)
+
+    only has to write an app id (e.g. "terminal") without hardcoding
+
+    privileged ChromeOS launch logic inside the UI binary.
+
+
+
+Layer C - Launcher Daemon (desktopmod-open + desktopmod-watch)
+
+  * Reads launch.queue, looks up target in folders.json, logs actions,
+
+    and invokes the actual chronos/ChromeOS launch hook.
+
+
+
+Layer D - Visual Surface (Exo / Wayland on /run/chrome/wayland-0)
+
+  * Renders clickable icons (starting with Terminal).
+
+  * Because native app registration without Crostini/MV2 is restricted,
+
+    Exo is the clean seam for a borderless floating/overlay surface.
+
+
+
+
+
+3. STEP-BY-STEP BUILD PLAN
+
+------------------------------------------------------------------------
+
+PHASE 1: Clean Manifest & Separate Applet Tracking
+
+  [ ] Stop polluting manifest.txt with BusyBox applets if you only want
+
+      `uninstall --yes` to remove CHOSDM scripts, OR keep a separate
+
+      /usr/local/desktopmod/logs/chosdm-files.txt for custom mod files.
+
+  [ ] Verify `desktopmod check` and `desktopmod status` stay green.
+
+
+
+PHASE 2: Build & Verify the Action Layer On-Device
+
+  [ ] Create /usr/local/desktopmod/bin/desktopmod-open
+
+      (takes an id like "terminal", prints/resolves target from folders.json).
+
+  [ ] Create /usr/local/desktopmod/bin/desktopmod-watch
+
+      (tails /usr/local/desktopmod/logs/launch.queue and calls desktopmod-open).
+
+  [ ] Test manually: append "terminal" to launch.queue and confirm
+
+      launcher.log records the event and target.
+
+
+
+PHASE 3: Verify Exo / Wayland Surface Access
+
+  [ ] Run a quick Python AF_UNIX handshake test against /run/chrome/wayland-0
+
+      using XDG_RUNTIME_DIR=/run/chrome WAYLAND_DISPLAY=wayland-0.
+
+  [ ] Confirm whether running as root vs. chronos changes socket behavior
+
+      or surface visibility on hana-rev3.
+
+
+
+PHASE 4: Build the Native aarch64 Icon Client (desktopmod-icon)
+
+  [ ] Since hana-rev3 has no gcc/wayland-scanner, compile `desktopmod-icon.c`
+
+      + generated xdg-shell protocol code via GitHub Actions (free runner)
+
+      targeting aarch64 and dynamically linking libwayland-client.so.0.
+
+  [ ] Download the single binary to /usr/local/desktopmod/bin/desktopmod-icon
+
+      with curl, chmod 0755, and verify it connects to wayland-0.
+
+  [ ] Clicking the Terminal tile writes "terminal\n" to launch.queue.
+
+
+
+PHASE 5: Wire Real Terminal Launching & Desktop UX
+
+  [ ] Hook desktopmod-open to the actual Terminal/Crosh launch method
+
+      that works reliably in the chronos session on hana-rev3.
+
+  [ ] Once Terminal works end-to-end (click icon -> queue -> launch),
+
+      expand folders.json to drive multiple icons, drag/drop, and folders.
+
+
+
+
+
+4. QUICK VERIFICATION COMMANDS
+
+------------------------------------------------------------------------
+
+  sh -n /usr/local/desktopmod/bin/desktopmod
+
+  /usr/local/desktopmod/bin/desktopmod check
+
+  /usr/local/desktopmod/bin/desktopmod status
+
+  ls -la /usr/local/desktopmod/etc /usr/local/desktopmod/logs
+
+========================================================================

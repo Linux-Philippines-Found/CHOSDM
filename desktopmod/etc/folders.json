@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "layout": {
+    "cols": 8,
+    "rows": 6,
+    "snap": true
+  },
+  "folders": {
+    "Desktop": ["Terminal.url"],
+    "Tools": ["Terminal"],
+    "pinned": []
+  },
+  "pinned": [
+    {
+      "id": "terminal",
+      "label": "Terminal",
+      "category": "Tools",
+      "target": "chrome://terminal",
+      "kind": "app"
+    }
+  ],
+  "items": [],
+  "desktop_count": 1
+}

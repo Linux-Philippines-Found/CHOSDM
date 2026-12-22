@@ -1,0 +1,136 @@
+#!/bin/sh
+
+set -eu
+
+PREFIX="${DESKTOPMOD_PREFIX:-/usr/local/desktopmod}"
+MANIFEST="$PREFIX/etc/folders.json"
+DESKTOP="${DESKTOPMOD_DESKTOP:-/home/chronos/user/MyFiles/Desktop}"
+MANIFEST_TRACKER="$PREFIX/logs/chosdm-files.txt"
+
+usage() {
+  cat <<'EOF'
+desktopmod check
+desktopmod status
+desktopmod sync
+desktopmod uninstall [--yes]
+EOF
+}
+
+check() {
+  failures=0
+
+  for required in "$MANIFEST" "$PREFIX/bin/desktopmod" "$PREFIX/bin/desktopmod-open" "$PREFIX/bin/desktopmod-watch"; do
+    if [ ! -e "$required" ]; then
+      printf 'missing: %s\n' "$required"
+      failures=$((failures + 1))
+    fi
+  done
+
+  if [ -d "$DESKTOP" ]; then
+    printf 'desktop directory: %s\n' "$DESKTOP"
+  else
+    printf 'missing desktop directory: %s\n' "$DESKTOP"
+    failures=$((failures + 1))
+  fi
+
+  if command -v jq >/dev/null 2>&1 && [ -r "$MANIFEST" ]; then
+    if ! jq -e 'type == "object" and (.folders | type == "object") and (.pinned | type == "array")' "$MANIFEST" >/dev/null 2>&1; then
+      printf 'invalid: %s\n' "$MANIFEST"
+      failures=$((failures + 1))
+    fi
+  elif [ ! -r "$MANIFEST" ]; then
+    printf 'missing manifest: %s\n' "$MANIFEST"
+    failures=$((failures + 1))
+  else
+    printf 'missing required command: jq\n'
+    failures=$((failures + 1))
+  fi
+
+  [ "$failures" -eq 0 ]
+}
+
+status() {
+  printf 'prefix=%s\n' "$PREFIX"
+  printf 'manifest=%s\n' "$MANIFEST"
+  printf 'desktop=%s\n' "$DESKTOP"
+  if [ -r "$MANIFEST" ] && command -v jq >/dev/null 2>&1; then
+    jq '{desktop_count: (.desktop_count // 0), folders: (.folders // {}), pinned: (.pinned // [])}' "$MANIFEST"
+  fi
+}
+
+sync() {
+  mkdir -p "$PREFIX/etc" "$PREFIX/logs" "$DESKTOP"
+
+  if [ ! -r "$MANIFEST" ]; then
+    cat >"$MANIFEST" <<'EOF'
+{
+  "version": 2,
+  "layout": {"cols": 8, "rows": 6, "snap": true},
+  "folders": {"Desktop": ["Terminal.url"], "Tools": ["Terminal"], "pinned": []},
+  "pinned": [
+    {"id": "terminal", "label": "Terminal", "category": "Tools", "target": "chrome://terminal", "kind": "app"}
+  ],
+  "items": [],
+  "desktop_count": 1
+}
+EOF
+  fi
+
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 9
+      tmp=$(mktemp "$PREFIX/etc/folders.json.XXXXXX")
+      jq '.desktop_count = ((.folders.Desktop // []) | length)' "$MANIFEST" >"$tmp"
+      mv -f "$tmp" "$MANIFEST"
+    ) 9>"$PREFIX/logs/sync.lock"
+  else
+    tmp=$(mktemp "$PREFIX/etc/folders.json.XXXXXX")
+    jq '.desktop_count = ((.folders.Desktop // []) | length)' "$MANIFEST" >"$tmp"
+    mv -f "$tmp" "$MANIFEST"
+  fi
+
+  jq -r '(.folders.Desktop // [])[]?' "$MANIFEST" | while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    if printf '%s' "$label" | grep -q '\.url$'; then
+      target=$(jq -r --arg label "$label" '
+        (.pinned // [])[]
+        | select(.label == $label)
+        | .target // "chrome://terminal"
+      ' "$MANIFEST" | head -n 1)
+      cat >"$DESKTOP/$label" <<EOF
+[InternetShortcut]
+URL=$target
+EOF
+    fi
+  done
+
+  printf 'sync complete\n'
+}
+
+uninstall() {
+  if [ "${1:-}" != "--yes" ]; then
+    printf 'Refusing to uninstall without --yes\n' >&2
+    exit 2
+  fi
+
+  if [ -r "$MANIFEST_TRACKER" ]; then
+    while IFS= read -r path; do
+      [ -n "$path" ] || continue
+      case "$path" in
+        "$PREFIX"/*) rm -f "$path" ;;
+      esac
+    done <"$MANIFEST_TRACKER"
+  fi
+
+  rm -rf "$PREFIX"
+  rm -f "$DESKTOP/Terminal.url"
+  printf 'CHOSDM uninstalled\n'
+}
+
+case "${1:-}" in
+  check) check ;;
+  status) status ;;
+  sync) sync ;;
+  uninstall) uninstall "${2:-}" ;;
+  *) usage; exit 2 ;;
+esac
