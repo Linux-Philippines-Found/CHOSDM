@@ -1,6 +1,7 @@
 import type { DesktopItem, DesktopState, GridPos } from "./desktop.types";
 import { DesktopDragController, type DragSession, type ViewportMetrics } from "./dragController";
 import type { OpenerResult } from "./appRegistry";
+import { findNextFreeSlot } from "./desktopState";
 
 export interface DesktopCanvasOptions {
   container: HTMLElement;
@@ -11,6 +12,8 @@ export interface DesktopCanvasOptions {
   gapY?: number;
   onStateChange: (nextState: DesktopState) => void;
   onActivate?: (result: OpenerResult) => void;
+  onFileDrop?: (file: File) => Promise<{ id: string; target: string }>;
+  onError?: (error: Error) => void;
 }
 
 export class DesktopCanvasRenderer {
@@ -112,11 +115,23 @@ export class DesktopCanvasRenderer {
     });
 
     const finishPointer = (ev: PointerEvent) => {
-      this.controller.onPointerUp(ev.pointerId, ev.shiftKey);
+      this.controller.updateMetrics(this.computeMetrics());
+      this.controller.onPointerUp(
+        ev.pointerId,
+        ev.shiftKey,
+        ev.clientX,
+        ev.clientY,
+        performance.now()
+      );
     };
 
     this.boardEl.addEventListener("pointerup", finishPointer);
     this.boardEl.addEventListener("pointercancel", (ev) => {
+      if (this.session?.pointerId === ev.pointerId) {
+        this.controller.cancelDrag();
+      }
+    });
+    this.boardEl.addEventListener("lostpointercapture", (ev) => {
       if (this.session?.pointerId === ev.pointerId) {
         this.controller.cancelDrag();
       }
@@ -129,16 +144,61 @@ export class DesktopCanvasRenderer {
     this.boardEl.addEventListener("drop", (ev) => {
       ev.preventDefault();
       this.controller.updateMetrics(this.computeMetrics());
-      const uri = ev.dataTransfer?.getData("text/uri-list") || ev.dataTransfer?.getData("text/plain") || "";
-      const file = ev.dataTransfer?.files?.[0];
-      const label = file?.name || (uri ? new URL(uri, "https://desktop.local").pathname.split("/").pop() : "") || "Dropped Item";
-      const target = file ? `/MyFiles/Desktop/${file.name}` : uri;
+      const transfer = ev.dataTransfer;
+      if (!transfer) return;
+
+      const file = transfer.files?.[0];
+      if (file) {
+        if (!this.options.onFileDrop) {
+          this.options.onError?.(
+            new Error("File drops require a persistent file-storage handler")
+          );
+          return;
+        }
+        if (!findNextFreeSlot(this.state, this.folder)) {
+          this.options.onError?.(new Error("No free desktop slot for the dropped file"));
+          return;
+        }
+        void this.options.onFileDrop(file)
+          .then(({ id, target }) => {
+            this.controller.handleExternalDrop(
+              {
+                id,
+                label: file.name,
+                kind: "file",
+                source: "stub",
+                target,
+                folder: this.folder,
+              },
+              ev.clientX,
+              ev.clientY
+            );
+          })
+          .catch((cause: unknown) => {
+            this.options.onError?.(
+              cause instanceof Error ? cause : new Error(String(cause))
+            );
+          });
+        return;
+      }
+
+      const uri = transfer
+        .getData("text/uri-list")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line && !line.startsWith("#"));
+      const text = transfer.getData("text/plain").trim();
+      const target = uri || (isSupportedDropUrl(text) ? text : "");
+      if (!target) return;
+
+      const label = getDropLabel(target) || "Dropped Item";
+      const identity = target;
 
       this.controller.handleExternalDrop(
         {
-          id: `drop:${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          id: `drop:${identity.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
           label,
-          kind: file ? "file" : "url",
+          kind: "url",
           source: "stub",
           target,
           folder: this.folder,
@@ -179,6 +239,7 @@ export class DesktopCanvasRenderer {
     btn.style.alignItems = "center";
     btn.style.justifyContent = "center";
     btn.style.gap = "6px";
+    btn.draggable = false;
 
     const badge = document.createElement("span");
     badge.className = "chosdm-badge";
@@ -195,6 +256,11 @@ export class DesktopCanvasRenderer {
       this.controller.updateMetrics(this.computeMetrics());
       this.boardEl.setPointerCapture?.(ev.pointerId);
       this.controller.onPointerDown(ev.pointerId, item.id, ev.clientX, ev.clientY);
+    });
+    btn.addEventListener("click", (ev) => {
+      if (ev.detail === 0) {
+        this.controller.activate(item.id);
+      }
     });
 
     return btn;
@@ -234,5 +300,24 @@ export class DesktopCanvasRenderer {
     this.ghostEl.style.left = `${this.session.currentX - this.cellWidth / 2}px`;
     this.ghostEl.style.top = `${this.session.currentY - this.cellHeight / 2}px`;
     this.ghostEl.textContent = this.session.mergeCandidate ? `+ ${item.label}` : item.label;
+  }
+}
+
+function isSupportedDropUrl(value: string): boolean {
+  try {
+    const protocol = new URL(value).protocol;
+    return ["http:", "https:", "chrome:", "file:", "mailto:"].includes(protocol);
+  } catch {
+    return false;
+  }
+}
+
+function getDropLabel(value: string): string {
+  try {
+    const url = new URL(value);
+    const name = url.pathname.split("/").filter(Boolean).pop() || url.hostname || value;
+    return decodeURIComponent(name);
+  } catch {
+    return value;
   }
 }

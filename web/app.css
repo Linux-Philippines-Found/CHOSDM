@@ -1,0 +1,137 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #e2e8f0;
+  background: #0b1120;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at top left, #172554, #0b1120 55%);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 24px;
+  border-bottom: 1px solid #334155;
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.2rem;
+}
+
+header p,
+#status {
+  color: #94a3b8;
+}
+
+.notice {
+  max-width: 32rem;
+  text-align: right;
+}
+
+main {
+  padding: 16px 24px 40px;
+  overflow: auto;
+}
+
+#status {
+  min-height: 1.5rem;
+  margin-bottom: 14px;
+}
+
+.chosdm-board {
+  min-width: max-content;
+  background-color: rgb(15 23 42 / 45%);
+  background-image:
+    linear-gradient(rgb(148 163 184 / 5%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(148 163 184 / 5%) 1px, transparent 1px);
+  border: 1px solid #334155;
+  border-radius: 12px;
+}
+
+.chosdm-tile {
+  overflow: hidden;
+  padding: 8px;
+  color: #e2e8f0;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 10px;
+  cursor: grab;
+}
+
+.chosdm-tile:active {
+  cursor: grabbing;
+}
+
+.chosdm-tile:focus-visible,
+.chosdm-drawer button:focus-visible,
+.chosdm-drawer input:focus-visible {
+  outline: 3px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.chosdm-badge {
+  color: #7dd3fc;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.chosdm-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chosdm-ghost {
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  color: white;
+  background: #0369a1;
+  border: 2px solid #7dd3fc;
+  border-radius: 10px;
+  opacity: 0.9;
+}
+
+.chosdm-drawer {
+  max-width: 900px;
+  margin-top: 16px;
+  padding: 12px;
+  background: #111827;
+  border: 1px solid #334155;
+  border-radius: 10px;
+}
+
+.chosdm-drawer button,
+.chosdm-drawer input {
+  padding: 7px 10px;
+  color: #e2e8f0;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .notice {
+    text-align: left;
+  }
+}

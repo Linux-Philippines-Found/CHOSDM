@@ -1,0 +1,57 @@
+name: Build CHOSDM Wayland client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "native/**"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            compiler: aarch64-linux-gnu-gcc
+            packages: gcc-aarch64-linux-gnu libwayland-dev:arm64
+            pkgconfig_libdir: /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+            machine: AArch64
+          - arch: x86_64
+            compiler: gcc
+            packages: gcc
+            pkgconfig_libdir: /usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+            machine: X86-64
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install compiler and Wayland dependencies
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y wayland-protocols libwayland-bin libwayland-dev ${{ matrix.packages }}
+
+      - name: Generate protocol and build
+        working-directory: native
+        env:
+          CC: ${{ matrix.compiler }}
+          PKG_CONFIG_LIBDIR: ${{ matrix.pkgconfig_libdir }}
+          PKG_CONFIG_PATH: ""
+        run: |
+          make desktopmod-icon
+          file desktopmod-icon
+          readelf -h desktopmod-icon | grep -qi 'Machine:.*${{ matrix.machine }}'
+          sha256sum desktopmod-icon > desktopmod-icon.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktopmod-icon-${{ matrix.arch }}
+          path: |
+            native/desktopmod-icon
+            native/desktopmod-icon.sha256

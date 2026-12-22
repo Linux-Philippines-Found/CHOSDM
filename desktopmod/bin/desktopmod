@@ -81,26 +81,40 @@ EOF
       flock -x 9
       tmp=$(mktemp "$PREFIX/etc/folders.json.XXXXXX")
       jq '.desktop_count = ((.folders.Desktop // []) | length)' "$MANIFEST" >"$tmp"
+      chmod 0644 "$tmp"
       mv -f "$tmp" "$MANIFEST"
     ) 9>"$PREFIX/logs/sync.lock"
   else
     tmp=$(mktemp "$PREFIX/etc/folders.json.XXXXXX")
     jq '.desktop_count = ((.folders.Desktop // []) | length)' "$MANIFEST" >"$tmp"
+    chmod 0644 "$tmp"
     mv -f "$tmp" "$MANIFEST"
   fi
 
   jq -r '(.folders.Desktop // [])[]?' "$MANIFEST" | while IFS= read -r label; do
     [ -n "$label" ] || continue
+    case "$label" in
+      */*|.|..)
+        printf 'refusing unsafe desktop label: %s\n' "$label" >&2
+        exit 1 ;;
+    esac
     if printf '%s' "$label" | grep -q '\.url$'; then
+      shortcut="$DESKTOP/$label"
+      if [ -L "$shortcut" ]; then
+        printf 'refusing to overwrite desktop symlink: %s\n' "$shortcut" >&2
+        exit 1
+      fi
       target=$(jq -r --arg label "$label" '
         (.pinned // [])[]
         | select(.label == $label)
         | .target // "chrome://terminal"
       ' "$MANIFEST" | head -n 1)
-      cat >"$DESKTOP/$label" <<EOF
-[InternetShortcut]
-URL=$target
-EOF
+      tmp=$(mktemp "$DESKTOP/.desktopmod-url.XXXXXX")
+      if ! printf '[InternetShortcut]\nURL=%s\n' "$target" >"$tmp"; then
+        rm -f "$tmp"
+        exit 1
+      fi
+      mv -f "$tmp" "$shortcut"
     fi
   done
 
@@ -113,18 +127,53 @@ uninstall() {
     exit 2
   fi
 
-  if [ -r "$MANIFEST_TRACKER" ]; then
-    while IFS= read -r path; do
-      [ -n "$path" ] || continue
-      case "$path" in
-        "$PREFIX"/*) rm -f "$path" ;;
-      esac
-    done <"$MANIFEST_TRACKER"
+  backup="$PREFIX/.rollback"
+  if [ -L "$backup" ] || [ ! -f "$backup/chosdm-owned" ]; then
+    printf 'No CHOSDM rollback data found at %s; refusing destructive uninstall\n' "$backup" >&2
+    return 1
   fi
+  saved_desktop=$(cat "$backup/desktop-path")
 
-  rm -rf "$PREFIX"
-  rm -f "$DESKTOP/Terminal.url"
-  printf 'CHOSDM uninstalled\n'
+  restore_file() {
+    key=$1
+    target=$2
+    if [ ! -f "$backup/recorded/$key" ]; then
+      printf 'Missing rollback record for %s\n' "$target" >&2
+      return 1
+    fi
+    if [ -f "$backup/original/$key" ]; then
+      mkdir -p "$(dirname "$target")"
+      tmp=$(mktemp "$(dirname "$target")/.desktopmod-restore.XXXXXX")
+      cp -p "$backup/original/$key" "$tmp"
+      mv -f "$tmp" "$target"
+    elif [ -f "$backup/absent/$key" ]; then
+      rm -f "$target"
+    else
+      printf 'Invalid rollback record for %s\n' "$target" >&2
+      return 1
+    fi
+  }
+
+  restore_file desktop/Terminal.url "$saved_desktop/Terminal.url"
+  restore_file logs/sync.lock "$PREFIX/logs/sync.lock"
+  restore_file logs/chosdm-files.txt "$PREFIX/logs/chosdm-files.txt"
+  restore_file logs/launcher.log "$PREFIX/logs/launcher.log"
+  restore_file logs/launch.queue "$PREFIX/logs/launch.queue"
+  restore_file etc/folders.json "$PREFIX/etc/folders.json"
+  restore_file bin/desktopmod-icon "$PREFIX/bin/desktopmod-icon"
+  restore_file bin/desktopmod-watch "$PREFIX/bin/desktopmod-watch"
+  restore_file bin/desktopmod-open "$PREFIX/bin/desktopmod-open"
+  restore_file bin/desktopmod "$PREFIX/bin/desktopmod"
+
+  prefix_created=0
+  [ -f "$backup/directories-created/prefix" ] && prefix_created=1
+  [ -f "$backup/directories-created/desktop" ] && rmdir "$saved_desktop" 2>/dev/null || :
+  [ -f "$backup/directories-created/bin" ] && rmdir "$PREFIX/bin" 2>/dev/null || :
+  [ -f "$backup/directories-created/etc" ] && rmdir "$PREFIX/etc" 2>/dev/null || :
+  [ -f "$backup/directories-created/logs" ] && rmdir "$PREFIX/logs" 2>/dev/null || :
+  rm -rf "$backup"
+  [ "$prefix_created" -eq 1 ] && rmdir "$PREFIX" 2>/dev/null || :
+  printf 'CHOSDM reversed; restored pre-install files\n'
 }
 
 case "${1:-}" in

@@ -16,24 +16,27 @@ export interface MoveOptions {
 }
 
 export function clampPos(pos: GridPos, layout: LayoutConfig): GridPos {
+  const maxX = Math.max(0, Math.floor(layout.cols) - 1);
+  const maxY = Math.max(0, Math.floor(layout.rows) - 1);
   return {
-    x: Math.max(0, Math.min(layout.cols - 1, Math.round(pos.x))),
-    y: Math.max(0, Math.min(layout.rows - 1, Math.round(pos.y))),
+    x: Math.max(0, Math.min(maxX, Math.round(Number.isFinite(pos.x) ? pos.x : 0))),
+    y: Math.max(0, Math.min(maxY, Math.round(Number.isFinite(pos.y) ? pos.y : 0))),
   };
 }
 
-export function findNextFreeSlot(state: DesktopState, _folder = "Desktop"): GridPos {
+export function findNextFreeSlot(state: DesktopState, folder = "Desktop"): GridPos | null {
   const occupied = new Set(
     state.items
+      .filter((item) => item.folder === folder)
       .map((i) => `${i.pos.x},${i.pos.y}`)
   );
 
-  for (let x = 0; x < state.layout.cols; x++) {
-    for (let y = 0; y < state.layout.rows; y++) {
+  for (let x = 0; x < Math.max(0, state.layout.cols); x++) {
+    for (let y = 0; y < Math.max(0, state.layout.rows); y++) {
       if (!occupied.has(`${x},${y}`)) return { x, y };
     }
   }
-  return { x: state.layout.cols - 1, y: state.layout.rows - 1 };
+  return null;
 }
 
 export function moveItem(
@@ -48,7 +51,11 @@ export function moveItem(
   if (!moving) return state;
 
   const occupant = next.items.find(
-    (i) => i.id !== itemId && i.pos.x === targetPos.x && i.pos.y === targetPos.y
+    (i) =>
+      i.id !== itemId &&
+      i.folder === moving.folder &&
+      i.pos.x === targetPos.x &&
+      i.pos.y === targetPos.y
   );
 
   if (occupant && opts.mergeIntoFolder) {
@@ -92,18 +99,38 @@ export function ingestDrop(state: DesktopState, payload: DropPayload): DesktopSt
   const existing = next.items.find((i) => i.id === payload.id);
 
   if (existing) {
+    const previousFolder = existing.folder;
     existing.label = payload.label;
     existing.target = payload.target;
-    existing.folder = folder;
     if (payload.preferredPos) {
+      existing.folder = folder;
       return moveItem(next, existing.id, payload.preferredPos);
     }
+    if (previousFolder !== folder) {
+      const pos = findNextFreeSlot(next, folder);
+      if (!pos) return state;
+      existing.pos = pos;
+    }
+    existing.folder = folder;
     return syncFolderMirrors(next);
   }
 
-  const pos = payload.preferredPos
+  const preferred = payload.preferredPos
     ? clampPos(payload.preferredPos, next.layout)
-    : findNextFreeSlot(next, folder);
+    : undefined;
+  const preferredOccupied = preferred
+    ? next.items.some(
+        (item) =>
+          item.folder === folder &&
+          item.pos.x === preferred.x &&
+          item.pos.y === preferred.y
+      )
+    : false;
+  const pos =
+    preferred && !preferredOccupied
+      ? preferred
+      : findNextFreeSlot(next, folder);
+  if (!pos) return state;
 
   next.items.push({
     id: payload.id,
@@ -119,7 +146,10 @@ export function ingestDrop(state: DesktopState, payload: DropPayload): DesktopSt
 }
 
 export function syncFolderMirrors(state: DesktopState): DesktopState {
-  const folders: Record<string, string[]> = { Desktop: [], Tools: [] };
+  const folders: Record<string, string[]> = Object.assign(Object.create(null), {
+    Desktop: [],
+    Tools: [],
+  });
 
   for (const item of state.items) {
     if (item.kind === "folder") {

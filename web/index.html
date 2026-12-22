@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>CHOSDM Desktop Preview</title>
+    <link rel="stylesheet" href="./app.css">
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>CHOSDM</h1>
+        <p>Desktop interaction preview</p>
+      </div>
+      <p class="notice">Browser preview only — this is not the ChromeOS system desktop.</p>
+    </header>
+    <main>
+      <p id="status" role="status" aria-live="polite">Starting…</p>
+      <section id="desktop" aria-label="Desktop icons"></section>
+      <section id="folder-drawer" aria-label="Folder contents"></section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

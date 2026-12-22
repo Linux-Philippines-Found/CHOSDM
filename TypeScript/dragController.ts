@@ -36,6 +36,7 @@ export interface DragCallbacks {
 
 export class DesktopDragController {
   private session: DragSession | null = null;
+  private mergeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private getState: () => DesktopState,
@@ -58,12 +59,14 @@ export class DesktopDragController {
     const stepX = Math.max(1, this.metrics.cellWidth + gapX);
     const stepY = Math.max(1, this.metrics.cellHeight + gapY);
 
-    const rawX = (clientX - this.metrics.originX) / stepX;
-    const rawY = (clientY - this.metrics.originY) / stepY;
+    const rawX = Math.floor((clientX - this.metrics.originX + gapX / 2) / stepX);
+    const rawY = Math.floor((clientY - this.metrics.originY + gapY / 2) / stepY);
     return clampPos({ x: rawX, y: rawY }, state.layout);
   }
 
   public onPointerDown(pointerId: number, itemId: string, clientX: number, clientY: number): void {
+    if (this.session) return;
+    this.clearMergeTimer();
     const state = this.getState();
     const item = state.items.find((entry) => entry.id === itemId);
     if (!item) return;
@@ -110,7 +113,19 @@ export class DesktopDragController {
       hoverSinceMs = undefined;
     } else if (prevTarget !== nextTarget) {
       hoverSinceMs = nowMs;
+      this.clearMergeTimer();
+      const dwellMs = this.metrics.hoverMergeDwellMs ?? 550;
+      this.mergeTimer = setTimeout(() => {
+        if (
+          this.session?.pointerId === pointerId &&
+          this.session.hoverTargetId === nextTarget
+        ) {
+          this.session = { ...this.session, mergeCandidate: true };
+          this.callbacks.onSessionChange?.(this.getSession());
+        }
+      }, Math.max(0, dwellMs));
     }
+    if (!nextTarget) this.clearMergeTimer();
 
     const dwellMs = this.metrics.hoverMergeDwellMs ?? 550;
     const mergeCandidate =
@@ -132,10 +147,22 @@ export class DesktopDragController {
     this.callbacks.onSessionChange?.(this.getSession());
   }
 
-  public onPointerUp(pointerId: number, forceMerge = false): void {
+  public onPointerUp(
+    pointerId: number,
+    forceMerge = false,
+    clientX?: number,
+    clientY?: number,
+    nowMs = Date.now()
+  ): void {
     if (!this.session || this.session.pointerId !== pointerId) return;
 
+    if (typeof clientX === "number" && typeof clientY === "number") {
+      this.onPointerMove(pointerId, clientX, clientY, nowMs);
+    }
+
     const current = this.session;
+    if (!current) return;
+    this.clearMergeTimer();
     this.session = null;
     this.callbacks.onSessionChange?.(null);
 
@@ -146,17 +173,36 @@ export class DesktopDragController {
       return;
     }
 
-    const mergeIntoFolder = Boolean(current.hoverTargetId && (forceMerge || current.mergeCandidate));
+    const dwellMs = this.metrics.hoverMergeDwellMs ?? 550;
+    const mergeReady =
+      current.mergeCandidate ||
+      (typeof current.hoverSinceMs === "number" && nowMs - current.hoverSinceMs >= dwellMs);
+    const mergeIntoFolder = Boolean(current.hoverTargetId && (forceMerge || mergeReady));
     const nextState = moveItem(state, current.itemId, current.hoverCell, {
       mergeIntoFolder,
     });
-    this.callbacks.onStateChange(nextState);
+    if (nextState !== state) {
+      this.callbacks.onStateChange(nextState);
+    }
+  }
+
+  public activate(itemId: string): void {
+    const result = activateItem(this.getState(), itemId);
+    this.callbacks.onActivate?.(result);
   }
 
   public cancelDrag(): void {
     if (!this.session) return;
+    this.clearMergeTimer();
     this.session = null;
     this.callbacks.onSessionChange?.(null);
+  }
+
+  private clearMergeTimer(): void {
+    if (this.mergeTimer !== null) {
+      clearTimeout(this.mergeTimer);
+      this.mergeTimer = null;
+    }
   }
 
   public handleExternalDrop(payload: DropPayload, clientX?: number, clientY?: number): void {
@@ -170,6 +216,8 @@ export class DesktopDragController {
       ...payload,
       preferredPos,
     });
-    this.callbacks.onStateChange(nextState);
+    if (nextState !== state) {
+      this.callbacks.onStateChange(nextState);
+    }
   }
 }

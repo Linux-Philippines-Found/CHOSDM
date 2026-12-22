@@ -5,10 +5,13 @@
   "scripts": {
     "test": "tsx --test TypeScript/desktopState.test.ts",
     "typecheck": "tsc --noEmit",
-    "check": "npm run test && npm run typecheck"
+    "check": "npm run test && npm run typecheck",
+    "build:web": "esbuild TypeScript/browserEntry.ts --bundle --format=iife --target=chrome120 --outfile=web/app.js",
+    "serve:web": "npm run build:web && python3 -m http.server 4173 --directory web"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }

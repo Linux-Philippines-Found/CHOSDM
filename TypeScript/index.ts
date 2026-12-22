@@ -5,3 +5,5 @@ export * from "./storageAdapter";
 export * from "./dragController";
 export * from "./folderDrawer";
 export * from "./desktopCanvas";
+export * from "./desktopWorkspace";
+export * from "./browserStorage";

@@ -6,7 +6,8 @@ Target Device: hana-rev3 (aarch64, ChromeOS 16267.66.0)
 
 Prefix: /usr/local/desktopmod (isolated, reversible)
 
-Primary Goal: Native Windows/macOS-style clickable desktop icons (Terminal first)
+Primary Goal: Investigate whether external software can add icons to the existing
+              ChromeOS Ash wallpaper desktop without replacing Ash.
 
 ========================================================================
 
@@ -88,11 +89,19 @@ Layer C - Launcher Daemon (desktopmod-open + desktopmod-watch)
 
 Layer D - Visual Surface (Exo / Wayland on /run/chrome/wayland-0)
 
-  * Renders clickable icons (starting with Terminal).
+  * The current native client is a protocol probe plus explicit xdg_toplevel
+    window preview; it is not a ChromeOS desktop shell or desktop-icon surface.
 
-  * Because native app registration without Crostini/MV2 is restricted,
+  * Chromium Exo source provides a private/versioned zaura_shell protocol.
+    It allows requested window bounds and normal/floating/system UI z-order,
+    not a wallpaper-level desktop icon role.
 
-    Exo is the clean seam for a borderless floating/overlay surface.
+  * The TypeScript grid, including pointer drag/drop, is available in the
+    browser preview; it is not connected to the native client.
+
+  * A standalone Wayland client cannot create Ash's desktop/wallpaper role
+    through standard xdg-shell. Native desktop integration needs a platform-
+    side Ash/Exo change or a supported ChromeOS API that provides that role.
 
 
 
@@ -132,41 +141,49 @@ PHASE 2: Build & Verify the Action Layer On-Device
 
 PHASE 3: Verify Exo / Wayland Surface Access
 
-  [ ] Run a quick Python AF_UNIX handshake test against /run/chrome/wayland-0
+  [ ] Still required on hana-rev3: run desktopmod-icon --probe against
+      /run/chrome/wayland-0 (the binary is now a diagnostic probe by default)
 
       using XDG_RUNTIME_DIR=/run/chrome WAYLAND_DISPLAY=wayland-0.
 
   [ ] Confirm whether running as root vs. chronos changes socket behavior
-
-      or surface visibility on hana-rev3.
-
-
-
-PHASE 4: Build the Native aarch64 Icon Client (desktopmod-icon)
-
-  [ ] Since hana-rev3 has no gcc/wayland-scanner, compile `desktopmod-icon.c`
-
-      + generated xdg-shell protocol code via GitHub Actions (free runner)
-
-      targeting aarch64 and dynamically linking libwayland-client.so.0.
-
-  [ ] Download the single binary to /usr/local/desktopmod/bin/desktopmod-icon
-
-      with curl, chmod 0755, and verify it connects to wayland-0.
-
-  [ ] Clicking the Terminal tile writes "terminal\n" to launch.queue.
+      or advertised protocols on hana-rev3. Do not start a system service.
 
 
 
-PHASE 5: Wire Real Terminal Launching & Desktop UX
+PHASE 4: Build the Native Wayland Probe/Window Preview (desktopmod-icon)
 
-  [ ] Hook desktopmod-open to the actual Terminal/Crosh launch method
+  [ ] Compile `desktopmod-icon.c` + generated xdg-shell protocol code for
+      aarch64 and x86_64 via GitHub Actions, dynamically linking Wayland.
 
-      that works reliably in the chronos session on hana-rev3.
+  [ ] On device, use --probe to record exposed globals. Use --window-preview
+      only as an explicit ordinary-window smoke test. Neither mode creates
+      desktop icons or implements native grid drag/drop.
 
-  [ ] Once Terminal works end-to-end (click icon -> queue -> launch),
+  [ ] Verify socket permission separately as root and chronos.
 
-      expand folders.json to drive multiple icons, drag/drop, and folders.
+
+
+PHASE 5: Investigate Platform-Side Integration Requirements
+
+  [ ] Actual wallpaper desktop icons are not implementable by this external
+      client using xdg-shell/aura-shell alone. Requires Ash/Exo source change
+      or a supported ChromeOS desktop surface API.
+
+  [ ] Do not deploy a floating normal-window overlay as a "desktop".
+      Retain browser preview and native launcher only as explicitly labeled
+      development tools until platform integration exists.
+
+
+IMPLEMENTED IN THE REPOSITORY (NOT DEVICE-VERIFIED)
+
+  * Shell install/reverse records and restores pre-install files.
+  * The TypeScript browser preview wires state, drag/drop, folders, and
+    browser persistence together.
+  * Automated tests cover grid movement, collisions, merges, and rollback.
+  * Native protocol probe exists; the ordinary window preview requires
+    explicit --window-preview.
+  * Actual Ash desktop integration and hardware validation remain unbuilt.
 
 
 

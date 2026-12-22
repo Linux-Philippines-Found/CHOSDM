@@ -142,9 +142,11 @@ export class FolderDrawer {
     if (!folder || !item) return;
 
     const destination = folder.folder || "Desktop";
+    const destinationPos = findNextFreeSlot(next, destination);
+    if (!destinationPos) return;
     folder.children = (folder.children ?? []).filter((id) => id !== itemId);
     item.folder = destination;
-    item.pos = findNextFreeSlot(next, destination);
+    item.pos = destinationPos;
 
     if (folder.children.length === 0) {
       next.items = next.items.filter((i) => i.id !== folder.id);

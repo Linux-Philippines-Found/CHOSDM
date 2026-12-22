@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
-#include "xdg-shell-client-protocol.h"
+#include "xdg-shell-protocol.h"
 
 #ifndef MAP_FAILED
 #define MAP_FAILED ((void *)-1)
@@ -31,6 +31,11 @@ static struct xdg_toplevel *toplevel;
 static uint32_t *pixels;
 static size_t pixel_bytes;
 static int configured;
+static uint32_t compositor_version;
+static int probe_mode;
+static int preview_mode;
+static int pointer_inside;
+static int left_button_pressed;
 
 static void queue_activation(void) {
   const char *prefix = getenv("DESKTOPMOD_PREFIX");
@@ -39,17 +44,34 @@ static void queue_activation(void) {
   }
 
   char path[512];
-  snprintf(path, sizeof(path), "%s/logs/launch.queue", prefix);
+  int path_length = snprintf(path, sizeof(path), "%s/logs/launch.queue", prefix);
+  if (path_length < 0 || (size_t)path_length >= sizeof(path)) {
+    fprintf(stderr, "desktopmod-icon: launch queue path is too long\n");
+    return;
+  }
   int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0644);
   if (fd < 0) {
     fprintf(stderr, "desktopmod-icon: cannot open %s: %s\n", path, strerror(errno));
     return;
   }
 
-  if (write(fd, "terminal\n", 9) != 9) {
-    fprintf(stderr, "desktopmod-icon: cannot queue terminal activation\n");
+  const char activation[] = "terminal\n";
+  size_t written = 0;
+  while (written < sizeof(activation) - 1) {
+    ssize_t result = write(fd, activation + written, sizeof(activation) - 1 - written);
+    if (result < 0 && errno == EINTR) {
+      continue;
+    }
+    if (result <= 0) {
+      fprintf(stderr, "desktopmod-icon: cannot queue terminal activation: %s\n",
+              strerror(errno));
+      break;
+    }
+    written += (size_t)result;
   }
-  close(fd);
+  if (close(fd) < 0) {
+    fprintf(stderr, "desktopmod-icon: cannot close launch queue: %s\n", strerror(errno));
+  }
 }
 
 static void set_pixel(int x, int y, uint32_t color) {
@@ -124,9 +146,20 @@ static struct wl_buffer *create_buffer(void) {
   draw_icon();
   struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int)pixel_bytes);
   close(fd);
+  if (!pool) {
+    fprintf(stderr, "desktopmod-icon: cannot create shared-memory pool\n");
+    munmap(pixels, pixel_bytes);
+    pixels = NULL;
+    return NULL;
+  }
   struct wl_buffer *buffer = wl_shm_pool_create_buffer(
       pool, 0, ICON_WIDTH, ICON_HEIGHT, ICON_WIDTH * 4, WL_SHM_FORMAT_ARGB8888);
   wl_shm_pool_destroy(pool);
+  if (!buffer) {
+    fprintf(stderr, "desktopmod-icon: cannot create Wayland buffer\n");
+    munmap(pixels, pixel_bytes);
+    pixels = NULL;
+  }
   return buffer;
 }
 
@@ -179,6 +212,7 @@ static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t se
   (void)wl_surface;
   (void)surface_x;
   (void)surface_y;
+  pointer_inside = 1;
 }
 
 static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
@@ -187,6 +221,7 @@ static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t se
   (void)wl_pointer;
   (void)serial;
   (void)wl_surface;
+  pointer_inside = 0;
 }
 
 static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
@@ -204,8 +239,15 @@ static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t s
   (void)wl_pointer;
   (void)serial;
   (void)time;
-  if (button == 272 && state == WL_POINTER_BUTTON_STATE_RELEASED) {
-    queue_activation();
+  if (button == 272) {
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+      left_button_pressed = pointer_inside;
+    } else {
+      if (left_button_pressed && pointer_inside) {
+        queue_activation();
+      }
+      left_button_pressed = 0;
+    }
   }
 }
 
@@ -251,8 +293,12 @@ static const struct wl_seat_listener seat_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version) {
   (void)data;
+  if (probe_mode) {
+    printf("%s version=%u\n", interface, version);
+  }
   if (strcmp(interface, wl_compositor_interface.name) == 0) {
-    compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+    compositor_version = version < 4 ? version : 4;
+    compositor = wl_registry_bind(registry, name, &wl_compositor_interface, compositor_version);
   } else if (strcmp(interface, wl_shm_interface.name) == 0) {
     shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   } else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
@@ -276,7 +322,19 @@ static const struct wl_registry_listener registry_listener = {
     .global_remove = registry_global_remove,
 };
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--probe") == 0) {
+    probe_mode = 1;
+  } else if (argc == 2 && strcmp(argv[1], "--window-preview") == 0) {
+    preview_mode = 1;
+  } else {
+    fprintf(stderr,
+            "This client cannot create ChromeOS desktop icons.\n"
+            "Use --probe to inspect Wayland protocols, or --window-preview\n"
+            "to intentionally open an ordinary application window.\n");
+    return 2;
+  }
+
   display = wl_display_connect(NULL);
   if (!display) {
     fprintf(stderr, "desktopmod-icon: cannot connect to Wayland display\n");
@@ -284,18 +342,60 @@ int main(void) {
   }
 
   struct wl_registry *registry = wl_display_get_registry(display);
+  if (!registry) {
+    fprintf(stderr, "desktopmod-icon: cannot get Wayland registry\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
   wl_registry_add_listener(registry, &registry_listener, NULL);
-  wl_display_roundtrip(display);
+  if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0) {
+    fprintf(stderr, "desktopmod-icon: Wayland registry roundtrip failed\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
+
+  if (probe_mode) {
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return 0;
+  }
+
+  if (preview_mode) {
+    fprintf(stderr,
+            "desktopmod-icon: opening an ordinary xdg_toplevel window; "
+            "this is not a desktop icon surface\n");
+  }
 
   if (!compositor || !shm || !xdg_wm_base) {
     fprintf(stderr, "desktopmod-icon: missing compositor, shm, or xdg-shell\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
+  if (!seat || !pointer) {
+    fprintf(stderr, "desktopmod-icon: compositor did not provide pointer input\n");
+    wl_display_disconnect(display);
     return 1;
   }
 
   surface = wl_compositor_create_surface(compositor);
+  if (!surface) {
+    fprintf(stderr, "desktopmod-icon: cannot create Wayland surface\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
   xdg_surface = xdg_wm_base_get_xdg_surface(xdg_wm_base, surface);
+  if (!xdg_surface) {
+    fprintf(stderr, "desktopmod-icon: compositor rejected xdg-surface\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
   xdg_surface_add_listener(xdg_surface, &xdg_surface_listener, NULL);
   toplevel = xdg_surface_get_toplevel(xdg_surface);
+  if (!toplevel) {
+    fprintf(stderr, "desktopmod-icon: compositor rejected xdg-toplevel\n");
+    wl_display_disconnect(display);
+    return 1;
+  }
   xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
   xdg_toplevel_set_title(toplevel, "Terminal");
   xdg_toplevel_set_app_id(toplevel, "org.linux-philippines.chosdm.terminal");
@@ -304,13 +404,22 @@ int main(void) {
 
   struct wl_buffer *buffer = create_buffer();
   if (!buffer) {
+    wl_display_disconnect(display);
     return 1;
   }
 
-  while (wl_display_dispatch(display) != -1) {
+  for (;;) {
+    if (wl_display_dispatch(display) == -1) {
+      fprintf(stderr, "desktopmod-icon: Wayland connection closed\n");
+      break;
+    }
     if (configured) {
       wl_surface_attach(surface, buffer, 0, 0);
-      wl_surface_damage_buffer(surface, 0, 0, ICON_WIDTH, ICON_HEIGHT);
+      if (compositor_version >= 4) {
+        wl_surface_damage_buffer(surface, 0, 0, ICON_WIDTH, ICON_HEIGHT);
+      } else {
+        wl_surface_damage(surface, 0, 0, ICON_WIDTH, ICON_HEIGHT);
+      }
       wl_surface_commit(surface);
       configured = 0;
     }
@@ -318,5 +427,6 @@ int main(void) {
 
   wl_buffer_destroy(buffer);
   munmap(pixels, pixel_bytes);
-  return 0;
+  wl_display_disconnect(display);
+  return 1;
 }

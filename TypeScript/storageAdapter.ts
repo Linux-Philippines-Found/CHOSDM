@@ -32,7 +32,7 @@ export function createDefaultDesktopState(): DesktopState {
   return syncFolderMirrors({
     layout: { ...DEFAULT_LAYOUT },
     folders: { Desktop: [], Tools: [] },
-    items: [{ ...DEFAULT_TERMINAL_ITEM, pos: { x: 0, y: 0 } }],
+    items: [{ ...DEFAULT_TERMINAL_ITEM, folder: "Desktop", pos: { x: 0, y: 0 } }],
   });
 }
 
@@ -40,19 +40,66 @@ export function parseFoldersManifest(rawJson: string): DesktopState {
   let parsed: LegacyFoldersManifest;
   try {
     parsed = JSON.parse(rawJson) as LegacyFoldersManifest;
-  } catch {
-    return createDefaultDesktopState();
+  } catch (cause) {
+    throw new Error("Desktop manifest is not valid JSON", { cause });
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Desktop manifest must contain a JSON object");
+  }
+  if (
+    parsed.folders !== undefined &&
+    (!parsed.folders ||
+      typeof parsed.folders !== "object" ||
+      Array.isArray(parsed.folders) ||
+      Object.values(parsed.folders).some(
+        (labels) => !Array.isArray(labels) || labels.some((label) => typeof label !== "string")
+      ))
+  ) {
+    throw new Error("Desktop manifest folders must map names to string arrays");
+  }
+  if (parsed.pinned !== undefined && !Array.isArray(parsed.pinned)) {
+    throw new Error("Desktop manifest pinned entries must be an array");
+  }
+  if (
+    parsed.pinned?.some(
+      (pin) =>
+        !pin ||
+        typeof pin !== "object" ||
+        typeof pin.id !== "string" ||
+        typeof pin.label !== "string" ||
+        (pin.category !== undefined && typeof pin.category !== "string") ||
+        (pin.target !== undefined && typeof pin.target !== "string") ||
+        (pin.kind !== undefined && typeof pin.kind !== "string")
+    )
+  ) {
+    throw new Error("Desktop manifest contains an invalid pinned entry");
+  }
+  if (parsed.items !== undefined && !Array.isArray(parsed.items)) {
+    throw new Error("Desktop manifest items must be an array");
+  }
+  if (
+    parsed.layout !== undefined &&
+    (!parsed.layout || typeof parsed.layout !== "object" || Array.isArray(parsed.layout))
+  ) {
+    throw new Error("Desktop manifest layout must be an object");
   }
 
   const layout: LayoutConfig = {
-    cols: typeof parsed.layout?.cols === "number" && parsed.layout.cols > 0 ? parsed.layout.cols : DEFAULT_LAYOUT.cols,
-    rows: typeof parsed.layout?.rows === "number" && parsed.layout.rows > 0 ? parsed.layout.rows : DEFAULT_LAYOUT.rows,
+    cols: typeof parsed.layout?.cols === "number" && Number.isFinite(parsed.layout.cols) && parsed.layout.cols > 0
+      ? Math.max(1, Math.floor(parsed.layout.cols))
+      : DEFAULT_LAYOUT.cols,
+    rows: typeof parsed.layout?.rows === "number" && Number.isFinite(parsed.layout.rows) && parsed.layout.rows > 0
+      ? Math.max(1, Math.floor(parsed.layout.rows))
+      : DEFAULT_LAYOUT.rows,
     snap: typeof parsed.layout?.snap === "boolean" ? parsed.layout.snap : DEFAULT_LAYOUT.snap,
   };
 
   let items: DesktopItem[] = Array.isArray(parsed.items) ? [...parsed.items] : [];
+  if (items.some((item) => !isDesktopItem(item))) {
+    throw new Error("Desktop manifest contains an invalid item");
+  }
 
-  if (items.length === 0 && Array.isArray(parsed.pinned)) {
+  if (items.length === 0 && parsed.version !== 2 && Array.isArray(parsed.pinned)) {
     items = parsed.pinned.map((pin, idx) => ({
       id: pin.id,
       label: pin.label,
@@ -64,7 +111,7 @@ export function parseFoldersManifest(rawJson: string): DesktopState {
     }));
   }
 
-  if (items.length === 0 && parsed.folders) {
+  if (items.length === 0 && parsed.version !== 2 && parsed.folders) {
     let slot = 0;
     for (const [folderName, labels] of Object.entries(parsed.folders)) {
       for (const label of labels) {
@@ -81,15 +128,33 @@ export function parseFoldersManifest(rawJson: string): DesktopState {
     }
   }
 
-  if (items.length === 0) {
-    return createDefaultDesktopState();
-  }
-
   return syncFolderMirrors({
     layout,
     folders: parsed.folders ?? { Desktop: [], Tools: [] },
     items,
   });
+}
+
+function isDesktopItem(value: DesktopItem): boolean {
+  const validSources = ["chromeos", "arc", "crostini", "stub", "folder"];
+  const validKinds = ["app", "file", "url", "folder"];
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof value.id === "string" &&
+      value.id.length > 0 &&
+      typeof value.label === "string" &&
+      validKinds.includes(value.kind) &&
+      validSources.includes(value.source) &&
+      typeof value.folder === "string" &&
+      value.pos &&
+      Number.isFinite(value.pos.x) &&
+      Number.isFinite(value.pos.y) &&
+      (value.target === undefined || typeof value.target === "string") &&
+      (value.children === undefined ||
+        (Array.isArray(value.children) &&
+          value.children.every((id) => typeof id === "string")))
+  );
 }
 
 export function serializeFoldersManifest(state: DesktopState): LegacyFoldersManifest & {
@@ -130,12 +195,8 @@ export class DesktopStorageAdapter {
   ) {}
 
   public async load(): Promise<DesktopState> {
-    try {
-      const raw = await this.io.readText(this.manifestPath);
-      return parseFoldersManifest(raw);
-    } catch {
-      return createDefaultDesktopState();
-    }
+    const raw = await this.io.readText(this.manifestPath);
+    return parseFoldersManifest(raw);
   }
 
   public async save(state: DesktopState): Promise<void> {

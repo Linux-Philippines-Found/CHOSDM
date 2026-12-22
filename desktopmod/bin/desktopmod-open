@@ -10,13 +10,20 @@ mkdir -p "$(dirname "$LOG")"
 touch "$LOG"
 
 app_id="${1:-}"
-if [ -z "$app_id" ]; then
+case "$app_id" in
+  ""|*[!A-Za-z0-9._:-]*)
   printf 'usage: desktopmod-open <id>\n' >&2
   exit 2
-fi
+  ;;
+esac
 
 if [ ! -r "$MANIFEST" ]; then
   printf '%s open id=%s target=<missing manifest>\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app_id" >>"$LOG"
+  exit 1
+fi
+if ! command -v jq >/dev/null 2>&1; then
+  printf '%s open id=%s error=<missing jq>\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app_id" >>"$LOG"
+  printf 'desktopmod-open requires jq\n' >&2
   exit 1
 fi
 
@@ -45,6 +52,14 @@ if [ -n "${DESKTOPMOD_LAUNCH_CMD:-}" ]; then
   sh -c "$DESKTOPMOD_LAUNCH_CMD" desktopmod-open "$target"
   exit $?
 fi
+
+case "$target" in
+  http://*|https://*|chrome://*|file://*|mailto:*) ;;
+  *)
+    printf '%s open id=%s unsupported-target=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$app_id" "$target" >>"$LOG"
+    printf 'No ChromeOS URL launch hook is configured for target: %s\n' "$target" >&2
+    exit 1 ;;
+esac
 
 if command -v xdg-open >/dev/null 2>&1; then
   xdg-open "$target" >/dev/null 2>&1 &
