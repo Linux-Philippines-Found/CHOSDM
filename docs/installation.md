@@ -26,8 +26,11 @@ The installer reports ChromeOS version, CPU architecture, and Developer Mode sta
 The repository coordinates were read from this checkout's Git remote:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh -o /tmp/chosdm-install.sh
+bash /tmp/chosdm-install.sh
 ```
+
+If the download fails, `curl -vI https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh` will show whether the VM can reach GitHub, resolve DNS, and validate TLS certificates.
 
 To inspect the bootstrap script before running it:
 
@@ -80,7 +83,8 @@ The architecture-specific tarballs contain shell tools, the default manifest tem
 Re-run the same latest-release command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh -o /tmp/chosdm-install.sh
+bash /tmp/chosdm-install.sh
 ```
 
 The previous versioned payload remains available until uninstallation. The installer does not overwrite existing user configuration, logs, unmanaged files, or symlinks. It rejects path collisions and immutable release tags whose downloaded contents do not match the already-installed digest.
@@ -92,7 +96,8 @@ Older installations created by the original rollback-based installer must first 
 The uninstaller prints the owned paths and asks for confirmation through the terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/reverse.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/reverse.sh -o /tmp/chosdm-uninstall.sh
+bash /tmp/chosdm-uninstall.sh
 ```
 
 For manual review:

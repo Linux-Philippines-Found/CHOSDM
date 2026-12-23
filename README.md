@@ -32,8 +32,11 @@ The preview runs in the browser; it is **not** the ChromeOS system desktop. Brow
 The GitHub release installer supports ChromeOS user-space tools on aarch64 and x86-64 when matching release archives exist. It installs under `/usr/local/desktopmod`, verifies the release SHA-256, preserves configuration and logs, and does not change ChromeOS system files or rootfs verification.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh -o /tmp/chosdm-install.sh
+bash /tmp/chosdm-install.sh
 ```
+
+If the download command prints an error, run `curl -vI https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh` to diagnose VM network/DNS/CA access. The installer banner must appear after `bash` starts; no banner means the script was not downloaded or was invoked outside a ChromeOS shell.
 
 Inspect the script first if preferred:
 
