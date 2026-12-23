@@ -20,6 +20,7 @@ CURRENT_CHANGED=0
 COMMITTED=0
 OLD_CURRENT=""
 NEW_RELEASE=""
+CURRENT_STEP="startup"
 declare -a CREATED_LINKS=()
 declare -A RELEASE_HASHES=()
 declare -A OWNED_LINKS=()
@@ -41,9 +42,22 @@ when upgrading or uninstalling. This installer does not add native Ash icons.
 EOF
 }
 
+banner() {
+  printf '========================================\n'
+  printf '  CHOSDM Installer\n'
+  printf '  ChromeOS user-space release setup\n'
+  printf '========================================\n'
+}
+
 fail() {
-  printf 'CHOSDM installer: ERROR: %s\n' "$*" >&2
+  printf 'CHOSDM installer: ERROR: Step failed - %s: %s\n' "$CURRENT_STEP" "$*" >&2
+  printf 'CHOSDM installer: ERROR: Check terminal output and $PREFIX/logs for launcher logs, then retry or report the failure.\n' >&2
   exit 1
+}
+
+step() {
+  CURRENT_STEP=$1
+  printf 'CHOSDM installer: [%s] %s\n' "$CURRENT_STEP" "$2"
 }
 
 info() {
@@ -425,6 +439,7 @@ cleanup_old_stages() {
 }
 
 main() {
+  banner
   local parent latest_url asset checksum_url actual_sha expected_sha
   local release_dir marker_content current_target link
   while (($#)); do
@@ -448,15 +463,19 @@ main() {
       fail "Test mode only permits prefixes beneath DESKTOPMOD_TEST_ROOT"
   fi
 
+  step "environment checks" "Validating installation target and ChromeOS environment..."
   normalize_prefix
   detect_environment
   check_prerequisites
+  info "Environment check passed; target is $PREFIX."
   parent=$(dirname -- "$PREFIX")
   [[ -w "$parent" ]] || fail "Cannot write installation prefix parent: $parent (no elevation is attempted)"
   [[ ! -e "$PREFIX" || -w "$PREFIX" ]] ||
     fail "Cannot write installation prefix: $PREFIX (no elevation is attempted)"
 
+  step "architecture detection" "Selected $ARCH architecture for $OS_KIND $OS_VERSION."
   if [[ -z "$VERSION" ]]; then
+    step "release discovery" "Resolving the latest CHOSDM release..."
     latest_url=$(curl --fail --silent --show-error --location --proto '=https' \
       --proto-redir '=https' --output /dev/null \
       --write-out '%{url_effective}' "$REPOSITORY_URL/releases/latest") ||
@@ -465,6 +484,7 @@ main() {
   fi
   valid_version "$VERSION" ||
     fail "Release tag is not a supported semantic version: $VERSION"
+  step "release selection" "Preparing CHOSDM release $VERSION."
 
   info "Version: $VERSION"
   info "ChromeOS version: $OS_VERSION"
@@ -477,10 +497,11 @@ main() {
   checksum_url="$REPOSITORY_URL/releases/download/$VERSION/SHA256SUMS"
   info "Release package: $asset"
   if (( DRY_RUN )); then
-    info "Dry run; no files were changed."
+    step "dry run" "Dry run complete; no files were changed."
     return 0
   fi
 
+  step "installation" "Creating CHOSDM directories under $PREFIX..."
   install -d -m 0755 "$PREFIX"
   for directory in "$PREFIX/.chosdm" "$PREFIX/releases" "$PREFIX/bin" "$PREFIX/etc"; do
     [[ ! -L "$directory" && ( ! -e "$directory" || -d "$directory" ) ]] ||
@@ -491,7 +512,9 @@ main() {
     [[ ! -L "$directory" && -d "$directory" ]] ||
       fail "Refusing symlink or non-directory install path: $directory"
   done
+  step "configuration" "Loading ownership and preserving existing configuration..."
   load_manifest
+  step "cleanup" "Checking for interrupted staging directories..."
   cleanup_old_stages
   MANIFEST_PATH="$PREFIX/$MANIFEST_REL"
   if [[ -f "$MANIFEST_PATH" ]]; then
@@ -507,6 +530,7 @@ main() {
   fi
 
   local base_url="$REPOSITORY_URL/releases/download/$VERSION"
+  step "downloads" "Downloading SHA256SUMS and $asset..."
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
     --output "$STAGE/SHA256SUMS" "$checksum_url" ||
     fail "Download failed for SHA256SUMS"
@@ -523,6 +547,7 @@ main() {
     "$STAGE/SHA256SUMS") == 1 ]] || fail "SHA256SUMS contains duplicate entries for $asset"
   actual_sha=$(sha256sum "$STAGE/archive.tar.gz")
   actual_sha=${actual_sha%% *}
+  step "verification" "Verifying release checksum and package contents..."
   [[ "$actual_sha" == "$expected_sha" ]] ||
     fail "SHA-256 mismatch for $asset"
   info "SHA-256 verified."
@@ -612,6 +637,7 @@ main() {
   done
   safe_link current "$current_target"
 
+  step "configuration" "Installing the initial configuration or preserving the existing manifest..."
   if [[ ! -e "$PREFIX/etc/folders.json" && ! -L "$PREFIX/etc/folders.json" ]]; then
     install -d -m 0755 "$PREFIX/etc"
     CONFIG_TMP=$(mktemp "$PREFIX/etc/.folders.json.XXXXXX")
@@ -625,7 +651,8 @@ main() {
   fi
 
   COMMITTED=1
-  info "Installation complete."
+  step "completion" "CHOSDM installation completed successfully."
+  info "Installed version: $VERSION"
   info "Configuration preserved at $PREFIX/etc/folders.json"
   info "Logs are stored under $PREFIX/logs when launcher commands run."
   info "Native desktop icons are not provided; this package does not modify Ash."

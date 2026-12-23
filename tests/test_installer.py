@@ -164,6 +164,25 @@ class InstallerTests(unittest.TestCase):
                     (self.prefix / "current/share/ARCH").read_text().strip(), arch
                 )
 
+    def test_success_output_reports_banner_steps_and_version(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CHOSDM Installer", result.stdout)
+        self.assertIn("[environment checks]", result.stdout)
+        self.assertIn("[architecture detection]", result.stdout)
+        self.assertIn("[downloads]", result.stdout)
+        self.assertIn("[verification]", result.stdout)
+        self.assertIn("[configuration]", result.stdout)
+        self.assertIn("[completion]", result.stdout)
+        self.assertIn(f"Installed version: {VERSION}", result.stdout)
+
+    def test_failed_output_identifies_step_and_log_location(self):
+        result = self.install(MOCK_CURL_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CHOSDM Installer", result.stdout)
+        self.assertIn("Step failed - downloads", result.stderr)
+        self.assertIn("$PREFIX/logs", result.stderr)
+
     def test_unsupported_architecture_fails_before_download(self):
         result = self.install(DESKTOPMOD_TEST_ARCH="riscv64")
         self.assertNotEqual(result.returncode, 0)
@@ -394,6 +413,13 @@ class InstallerTests(unittest.TestCase):
 
         removed = self.run_script(UNINSTALLER, "--prefix", str(self.prefix), "--yes")
         self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertIn("CHOSDM Uninstaller", removed.stdout)
+        self.assertIn("[environment checks]", removed.stdout)
+        self.assertIn("[ownership scan]", removed.stdout)
+        self.assertIn("[removal plan]", removed.stdout)
+        self.assertIn("[removal]", removed.stdout)
+        self.assertIn("[cleanup]", removed.stdout)
+        self.assertIn("Configuration and logs were preserved", removed.stdout)
         repeated = self.run_script(UNINSTALLER, "--prefix", str(self.prefix), "--yes")
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertIn("not installed", repeated.stdout)

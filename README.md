@@ -127,6 +127,41 @@ Risk is capability-dependent rather than a single probability:
 
 A current simulated Weston run passed native compilation, registry discovery, `xdg_toplevel` setup, shared-memory rendering, and generic compositor behavior. The container's interactive X11 pointer simulation did not deliver pointer enter and did not complete synthetic click coverage. These results do not simulate Ash, Exo, ChromeOS permissions, desktop stacking, or app launching. Do not interpret a passing Weston test as evidence that CHOSDM can safely add icons to ChromeOS's desktop.
 
+## Installer output
+
+The installer and uninstaller always print a CHOSDM banner and named progress steps. Example successful installation:
+
+```text
+========================================
+  CHOSDM Installer
+  ChromeOS user-space release setup
+========================================
+CHOSDM installer: [environment checks] Validating installation target and ChromeOS environment...
+CHOSDM installer: [architecture detection] Selected x86_64 architecture...
+CHOSDM installer: [release selection] Preparing CHOSDM release v1.2.3.
+CHOSDM installer: [downloads] Downloading SHA256SUMS and chosdm-v1.2.3-x86_64.tar.gz...
+CHOSDM installer: [verification] Verifying release checksum and package contents...
+CHOSDM installer: [configuration] Installing the initial configuration or preserving the existing manifest...
+CHOSDM installer: [completion] CHOSDM installation completed successfully.
+CHOSDM installer: Installed version: v1.2.3
+```
+
+Example uninstallation:
+
+```text
+========================================
+  CHOSDM Uninstaller
+  ChromeOS user-space removal
+========================================
+CHOSDM uninstaller: [ownership scan] Loading CHOSDM ownership information...
+CHOSDM uninstaller: [removal plan] Preparing a complete list of CHOSDM-owned paths...
+CHOSDM uninstaller: [removal] Removing CHOSDM-owned links and release files...
+CHOSDM uninstaller: [cleanup] Finalizing removal and reporting preserved or purged user data...
+CHOSDM removed. Configuration and logs were preserved.
+```
+
+Failures identify the active step and direct the user to terminal output and `<prefix>/logs`. The scripts do not ask for secrets or require interactive input when `--yes` is used for uninstall or when called by `curl | bash`.
+
 ## Automated checks
 
 ```sh

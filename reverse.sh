@@ -15,6 +15,8 @@ declare -A OWNED_LINKS=()
 declare -A OWNED_RELEASE_FILES=()
 declare -A ORPHAN_HASHES=()
 declare -a ORPHAN_STAGES=()
+CURRENT_STEP="startup"
+
 declare -A WRAPPER_TARGETS=(
   ["bin/desktopmod"]="../current/bin/desktopmod"
   ["bin/desktopmod-open"]="../current/bin/desktopmod-open"
@@ -33,9 +35,22 @@ is required.
 EOF
 }
 
+banner() {
+  printf '========================================\n'
+  printf '  CHOSDM Uninstaller\n'
+  printf '  ChromeOS user-space removal\n'
+  printf '========================================\n'
+}
+
 fail() {
-  printf 'CHOSDM uninstaller: ERROR: %s\n' "$*" >&2
+  printf 'CHOSDM uninstaller: ERROR: Step failed - %s: %s\n' "$CURRENT_STEP" "$*" >&2
+  printf 'CHOSDM uninstaller: ERROR: Check terminal output and $PREFIX/logs for launcher logs; ownership data is preserved for recovery.\n' >&2
   exit 1
+}
+
+step() {
+  CURRENT_STEP=$1
+  printf 'CHOSDM uninstaller: [%s] %s\n' "$CURRENT_STEP" "$2"
 }
 
 valid_version() {
@@ -159,7 +174,11 @@ list_plan() {
 }
 
 confirm() {
-  (( YES )) && return 0
+  step "confirmation" "Confirming removal permission..."
+  (( YES )) && {
+    step "confirmation" "Removal confirmed by --yes; no prompt is required."
+    return 0
+  }
   [[ -r /dev/tty && -w /dev/tty ]] ||
     fail "No interactive terminal; review with --dry-run, then rerun with --yes"
   local answer
@@ -350,6 +369,7 @@ find_partial_install() {
 }
 
 uninstall_partial() {
+  step "partial cleanup" "Inspecting and removing only marked partial CHOSDM paths..."
   local version stage
   printf 'Partial CHOSDM installation detected; only marked staging/release paths will be touched:\n'
   for version in "${!ORPHAN_HASHES[@]}"; do
@@ -369,7 +389,7 @@ uninstall_partial() {
     remove_partial_stage "$stage" || fail "Could not safely remove staging directory $stage"
   done
   rmdir "$PREFIX/.chosdm" "$PREFIX/releases" 2>/dev/null || true
-  printf 'Partial CHOSDM installation removed; user data was preserved.\n'
+  step "cleanup" "Partial CHOSDM installation removed; user data was preserved."
 }
 
 purge_known_data() {
@@ -392,6 +412,7 @@ purge_known_data() {
 }
 
 uninstall_legacy() {
+  step "legacy cleanup" "Detecting and removing legacy CHOSDM executables safely..."
   local backup="$PREFIX/.rollback"
   [[ ! -L "$backup" ]] || fail "Refusing symlink legacy rollback path: $backup"
   [[ -f "$backup/chosdm-owned" && ! -L "$backup/chosdm-owned" ]] ||
@@ -431,10 +452,11 @@ uninstall_legacy() {
   done
   (( failed == 0 )) || fail "Some legacy paths were changed and remain; no migration marker was written."
   : >"$backup/legacy-uninstalled"
-  printf 'Legacy executables removed. Preserved rollback data at %s\n' "$backup"
+  step "cleanup" "Legacy executables removed. Preserved rollback data at $backup"
 }
 
 main() {
+  banner
   while (($#)); do
     case "$1" in
       --prefix)
@@ -451,6 +473,7 @@ main() {
     [[ -n "${DESKTOPMOD_TEST_ROOT:-}" && "$PREFIX" == "$DESKTOPMOD_TEST_ROOT/"* ]] ||
       fail "Test mode only permits prefixes beneath DESKTOPMOD_TEST_ROOT"
   fi
+  step "environment checks" "Validating uninstall target and safe ownership paths..."
   normalize_prefix
   local directory
   for directory in \
@@ -460,6 +483,7 @@ main() {
       fail "Refusing symlink or non-directory install path: $directory"
   done
 
+  step "ownership scan" "Loading CHOSDM ownership information..."
   if ! load_manifest; then
     if [[ -f "$PREFIX/.rollback/chosdm-owned" ]]; then
       uninstall_legacy
@@ -474,10 +498,12 @@ main() {
     return 0
   fi
 
+  step "removal plan" "Preparing a complete list of CHOSDM-owned paths..."
   list_plan
   (( DRY_RUN )) && return 0
   confirm
 
+  step "removal" "Removing CHOSDM-owned links and release files..."
   local failed=0 path target version hash
   for path in "${!OWNED_LINKS[@]}"; do
     target=${OWNED_LINKS[$path]}
@@ -493,6 +519,7 @@ main() {
   rm -f -- "$PREFIX/$MANIFEST_REL"
   rmdir "$PREFIX/.chosdm" "$PREFIX/bin" "$PREFIX/releases" 2>/dev/null || true
   (( PURGE_DATA )) && purge_known_data
+  step "cleanup" "Finalizing removal and reporting preserved or purged user data..."
   printf 'CHOSDM removed. Configuration and logs were %s.\n' \
     "$([[ "$PURGE_DATA" == 1 ]] && printf 'purged where recognized' || printf 'preserved')"
 }
