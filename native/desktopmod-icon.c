@@ -34,8 +34,20 @@ static int configured;
 static uint32_t compositor_version;
 static int probe_mode;
 static int preview_mode;
+static int smoke_test_mode;
 static int pointer_inside;
 static int left_button_pressed;
+
+static int input_trace_enabled(void) {
+  const char *enabled = getenv("DESKTOPMOD_WAYLAND_INPUT_TRACE");
+  return enabled && strcmp(enabled, "1") == 0;
+}
+
+static void input_trace(const char *event) {
+  if (input_trace_enabled()) {
+    fprintf(stderr, "input: %s\n", event);
+  }
+}
 
 static void queue_activation(void) {
   const char *prefix = getenv("DESKTOPMOD_PREFIX");
@@ -176,6 +188,7 @@ static void xdg_surface_configure(void *data, struct xdg_surface *xdg, uint32_t 
   (void)data;
   xdg_surface_ack_configure(xdg, serial);
   configured = 1;
+  input_trace("surface configured");
 }
 
 static const struct xdg_surface_listener xdg_surface_listener = {
@@ -213,6 +226,7 @@ static void pointer_enter(void *data, struct wl_pointer *wl_pointer, uint32_t se
   (void)surface_x;
   (void)surface_y;
   pointer_inside = 1;
+  input_trace("pointer enter");
 }
 
 static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
@@ -222,6 +236,7 @@ static void pointer_leave(void *data, struct wl_pointer *wl_pointer, uint32_t se
   (void)serial;
   (void)wl_surface;
   pointer_inside = 0;
+  input_trace("pointer leave");
 }
 
 static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time,
@@ -231,6 +246,7 @@ static void pointer_motion(void *data, struct wl_pointer *wl_pointer, uint32_t t
   (void)time;
   (void)surface_x;
   (void)surface_y;
+  input_trace("pointer motion");
 }
 
 static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial,
@@ -239,6 +255,10 @@ static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t s
   (void)wl_pointer;
   (void)serial;
   (void)time;
+  if (input_trace_enabled()) {
+    fprintf(stderr, "input: pointer button=%u state=%s\n", button,
+            state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
+  }
   if (button == 272) {
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
       left_button_pressed = pointer_inside;
@@ -327,11 +347,14 @@ int main(int argc, char **argv) {
     probe_mode = 1;
   } else if (argc == 2 && strcmp(argv[1], "--window-preview") == 0) {
     preview_mode = 1;
+  } else if (argc == 2 && strcmp(argv[1], "--smoke-test") == 0) {
+    smoke_test_mode = 1;
   } else {
     fprintf(stderr,
             "This client cannot create ChromeOS desktop icons.\n"
-            "Use --probe to inspect Wayland protocols, or --window-preview\n"
-            "to intentionally open an ordinary application window.\n");
+            "Use --probe to inspect Wayland protocols, --smoke-test to create\n"
+            "and render an ordinary surface, or --window-preview to leave an\n"
+            "ordinary application window open.\n");
     return 2;
   }
 
@@ -372,9 +395,16 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (!seat || !pointer) {
-    fprintf(stderr, "desktopmod-icon: compositor did not provide pointer input\n");
-    wl_display_disconnect(display);
-    return 1;
+    if (!smoke_test_mode) {
+      fprintf(stderr, "desktopmod-icon: compositor did not provide pointer input\n");
+      wl_display_disconnect(display);
+      return 1;
+    }
+    fprintf(stderr,
+            "desktopmod-icon: compositor has no pointer capability; "
+            "input handling test is skipped\n");
+  } else {
+    fprintf(stderr, "desktopmod-icon: pointer capability found and listener registered\n");
   }
 
   surface = wl_compositor_create_surface(compositor);
@@ -422,6 +452,23 @@ int main(int argc, char **argv) {
       }
       wl_surface_commit(surface);
       configured = 0;
+      input_trace("surface committed");
+      if (smoke_test_mode) {
+        if (wl_display_roundtrip(display) < 0) {
+          fprintf(stderr, "desktopmod-icon: surface render roundtrip failed\n");
+          break;
+        }
+        printf("Wayland connection: established\n");
+        printf("Surface initialization: xdg_toplevel configured\n");
+        printf("Rendering initialization: shared-memory buffer committed\n");
+        printf("Input capability: %s\n",
+               pointer ? "pointer listener registered" : "unavailable; skipped");
+        wl_buffer_destroy(buffer);
+        munmap(pixels, pixel_bytes);
+        wl_display_disconnect(display);
+        printf("Client disconnection: completed\n");
+        return 0;
+      }
     }
   }
 

@@ -1,14 +1,49 @@
-name: Build CHOSDM Wayland client
+name: Validate, build, and release CHOSDM
 
 on:
-  workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
-    paths:
-      - "native/**"
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq shellcheck
+      - name: Install JavaScript dependencies
+        run: npm ci
+      - name: Validate shell scripts
+        run: |
+          bash -n install.sh reverse.sh scripts/package-release.sh \
+            tests/wayland-headless.sh tests/wayland-input.sh
+          sh -n test.sh desktopmod/bin/desktopmod desktopmod/bin/desktopmod-open desktopmod/bin/desktopmod-watch
+          shellcheck install.sh reverse.sh scripts/package-release.sh test.sh \
+            tests/wayland-headless.sh \
+            tests/wayland-input.sh \
+            desktopmod/bin/desktopmod desktopmod/bin/desktopmod-open desktopmod/bin/desktopmod-watch
+      - name: Run project and installer regression harness
+        run: sh ./test.sh
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]
+
+  build-native:
+    needs: validate
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -24,34 +59,84 @@ jobs:
             packages: gcc
             pkgconfig_libdir: /usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
             machine: X86-64
-    permissions:
-      contents: read
-
     steps:
       - uses: actions/checkout@v4
-
       - name: Install compiler and Wayland dependencies
         run: |
           sudo dpkg --add-architecture arm64
           sudo apt-get update
           sudo apt-get install -y wayland-protocols libwayland-bin libwayland-dev ${{ matrix.packages }}
-
-      - name: Generate protocol and build
+      - name: Build and verify architecture
         working-directory: native
         env:
           CC: ${{ matrix.compiler }}
           PKG_CONFIG_LIBDIR: ${{ matrix.pkgconfig_libdir }}
           PKG_CONFIG_PATH: ""
         run: |
+          make clean
           make desktopmod-icon
-          file desktopmod-icon
           readelf -h desktopmod-icon | grep -qi 'Machine:.*${{ matrix.machine }}'
           sha256sum desktopmod-icon > desktopmod-icon.sha256
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: desktopmod-icon-${{ matrix.arch }}
+          name: native-${{ matrix.arch }}
           path: |
             native/desktopmod-icon
             native/desktopmod-icon.sha256
+          if-no-files-found: error
+
+  package:
+    needs: [validate, build-native]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-${{ matrix.arch }}
+          path: native-artifact
+      - name: Package release assets
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="dev-${GITHUB_SHA:0:12}"
+          fi
+          mkdir -p dist
+          bash scripts/package-release.sh "$version" "$ARCH" dist
+          install -m 0755 "native-artifact/desktopmod-icon" "dist/desktopmod-icon-$version-$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-assets-*
+          path: dist
+          merge-multiple: true
+      - name: Generate release checksums
+        working-directory: dist
+        run: sha256sum chosdm-*.tar.gz desktopmod-icon-v* > SHA256SUMS
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --prerelease
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+          fi

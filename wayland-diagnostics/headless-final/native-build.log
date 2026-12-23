@@ -1,0 +1,6 @@
+make: Entering directory '/tmp/chosdm-wayland.B2pq4g/build'
+wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-protocol.h
+wayland-scanner private-code /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml xdg-shell-protocol.c
+cc -O2 -Wall -Wextra  -c xdg-shell-protocol.c -o xdg-shell-protocol.o
+cc -O2 -Wall -Wextra  desktopmod-icon.c xdg-shell-protocol.o -lwayland-client  -o desktopmod-icon
+make: Leaving directory '/tmp/chosdm-wayland.B2pq4g/build'

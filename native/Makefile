@@ -1,14 +1,15 @@
-.PHONY: all clean
+.PHONY: all clean install
 
 PREFIX ?= /usr/local/desktopmod
 WAYLAND_SCANNER ?= wayland-scanner
 WAYLAND_PROTOCOLS_DIR ?= /usr/share/wayland-protocols
-CC ?= cc
 PKG_CONFIG ?= pkg-config
-
 CFLAGS ?= -O2 -Wall -Wextra
-CFLAGS += $(shell $(PKG_CONFIG) --cflags wayland-client)
-LIBS := $(shell $(PKG_CONFIG) --libs wayland-client)
+
+WAYLAND_CFLAGS := $(shell $(PKG_CONFIG) --cflags wayland-client)
+WAYLAND_LIBS := $(shell $(PKG_CONFIG) --libs wayland-client)
+CFLAGS += $(WAYLAND_CFLAGS)
+LIBS += $(WAYLAND_LIBS)
 
 all: desktopmod-icon
 

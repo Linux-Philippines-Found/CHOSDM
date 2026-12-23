@@ -1,0 +1,6 @@
+desktopmod-icon: compositor has no pointer capability; input handling test is skipped
+Wayland connection: established
+Surface initialization: xdg_toplevel configured
+Rendering initialization: shared-memory buffer committed
+Input capability: unavailable; skipped
+Client disconnection: completed

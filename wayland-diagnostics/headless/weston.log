@@ -1,0 +1,32 @@
+Date: 2026-12-23 UTC
+[00:15:10.222] weston 13.0.0
+               https://wayland.freedesktop.org
+               Bug reports to: https://gitlab.freedesktop.org/wayland/weston/issues/
+               Build: 13.0.0
+[00:15:10.222] Command line: weston --backend=headless --use-pixman --socket=wayland-chosdm-8023 --idle-time=0 --no-config --log=/workspaces/CHOSDM/wayland-diagnostics/headless/weston.log
+[00:15:10.222] OS: Linux, 6.8.0-1073-azure, #82~22.04.1-Ubuntu SMP Tue Oct 27 22:13:07 UTC 2026, x86_64
+[00:15:10.222] Flight recorder: enabled
+[00:15:10.222] Starting with no config file.
+[00:15:10.223] Output repaint window is 7 ms maximum.
+[00:15:10.270] Loading module '/usr/lib/x86_64-linux-gnu/libweston-13/headless-backend.so'
+[00:15:10.779] Using Pixman renderer
+[00:15:10.779] Registered plugin API 'weston_windowed_output_api_v2' of size 16
+[00:15:10.779] Color manager: no-op
+[00:15:10.780] Output 'headless' attempts EOTF mode: SDR
+[00:15:10.780] Output 'headless' using color profile: stock sRGB color profile
+[00:15:10.780] Output 'headless' enabled with head(s) headless
+[00:15:10.780] Compositor capabilities:
+               arbitrary surface rotation: yes
+               screen capture uses y-flip: no
+               cursor planes: no
+               arbitrary resolutions: no
+               view mask clipping: yes
+               explicit sync: no
+               color operations: no
+               presentation clock: CLOCK_MONOTONIC_RAW, id 4
+               presentation clock resolution: 0.000000001 s
+[00:15:10.780] Loading module '/usr/lib/x86_64-linux-gnu/weston/desktop-shell.so'
+[00:15:10.780] launching '/usr/libexec/weston-keyboard'
+[00:15:10.781] launching '/usr/libexec/weston-desktop-shell'
+[00:15:10.915] caught signal 15
+[00:15:10.915] BUG: finalizing a layer with views still on it.

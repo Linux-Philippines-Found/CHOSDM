@@ -5,21 +5,20 @@ set -eu
 PREFIX="${DESKTOPMOD_PREFIX:-/usr/local/desktopmod}"
 MANIFEST="$PREFIX/etc/folders.json"
 DESKTOP="${DESKTOPMOD_DESKTOP:-/home/chronos/user/MyFiles/Desktop}"
-MANIFEST_TRACKER="$PREFIX/logs/chosdm-files.txt"
-
 usage() {
   cat <<'EOF'
 desktopmod check
 desktopmod status
+desktopmod version
 desktopmod sync
-desktopmod uninstall [--yes]
+desktopmod uninstall [--dry-run|--yes] [--purge-data]
 EOF
 }
 
 check() {
   failures=0
 
-  for required in "$MANIFEST" "$PREFIX/bin/desktopmod" "$PREFIX/bin/desktopmod-open" "$PREFIX/bin/desktopmod-watch"; do
+  for required in "$MANIFEST" "$PREFIX/bin/desktopmod" "$PREFIX/bin/desktopmod-open" "$PREFIX/bin/desktopmod-watch" "$PREFIX/bin/reverse.sh"; do
     if [ ! -e "$required" ]; then
       printf 'missing: %s\n' "$required"
       failures=$((failures + 1))
@@ -29,9 +28,16 @@ check() {
   if [ -d "$DESKTOP" ]; then
     printf 'desktop directory: %s\n' "$DESKTOP"
   else
-    printf 'missing desktop directory: %s\n' "$DESKTOP"
+    printf 'desktop directory not created; Files shortcuts are opt-in: %s\n' "$DESKTOP"
+  fi
+
+  if [ -r "$PREFIX/current/share/VERSION" ]; then
+    printf 'release: %s\n' "$(cat "$PREFIX/current/share/VERSION")"
+  else
+    printf 'missing active release version\n'
     failures=$((failures + 1))
   fi
+  printf 'native Ash desktop integration: unavailable\n'
 
   if command -v jq >/dev/null 2>&1 && [ -r "$MANIFEST" ]; then
     if ! jq -e 'type == "object" and (.folders | type == "object") and (.pinned | type == "array")' "$MANIFEST" >/dev/null 2>&1; then
@@ -53,8 +59,22 @@ status() {
   printf 'prefix=%s\n' "$PREFIX"
   printf 'manifest=%s\n' "$MANIFEST"
   printf 'desktop=%s\n' "$DESKTOP"
+  if [ -r "$PREFIX/current/share/VERSION" ]; then
+    printf 'version=%s\n' "$(cat "$PREFIX/current/share/VERSION")"
+  else
+    printf 'version=not-installed\n'
+  fi
+  printf 'native_ash_icons=unavailable\n'
   if [ -r "$MANIFEST" ] && command -v jq >/dev/null 2>&1; then
     jq '{desktop_count: (.desktop_count // 0), folders: (.folders // {}), pinned: (.pinned // [])}' "$MANIFEST"
+  fi
+}
+
+version() {
+  if [ -r "$PREFIX/current/share/VERSION" ]; then
+    cat "$PREFIX/current/share/VERSION"
+  else
+    printf 'development (no active release)\n'
   fi
 }
 
@@ -100,17 +120,20 @@ EOF
     esac
     if printf '%s' "$label" | grep -q '\.url$'; then
       shortcut="$DESKTOP/$label"
-      if [ -L "$shortcut" ]; then
-        printf 'refusing to overwrite desktop symlink: %s\n' "$shortcut" >&2
-        exit 1
-      fi
+    if [ -L "$shortcut" ]; then
+      printf 'refusing to overwrite desktop symlink: %s\n' "$shortcut" >&2
+      exit 1
+    elif [ -e "$shortcut" ] && ! grep -qx '; CHOSDM managed shortcut' "$shortcut"; then
+      printf 'preserving existing user shortcut: %s\n' "$shortcut"
+      continue
+    fi
       target=$(jq -r --arg label "$label" '
         (.pinned // [])[]
         | select(.label == $label)
         | .target // "chrome://terminal"
       ' "$MANIFEST" | head -n 1)
       tmp=$(mktemp "$DESKTOP/.desktopmod-url.XXXXXX")
-      if ! printf '[InternetShortcut]\nURL=%s\n' "$target" >"$tmp"; then
+      if ! printf '; CHOSDM managed shortcut\n[InternetShortcut]\nURL=%s\n' "$target" >"$tmp"; then
         rm -f "$tmp"
         exit 1
       fi
@@ -122,64 +145,18 @@ EOF
 }
 
 uninstall() {
-  if [ "${1:-}" != "--yes" ]; then
-    printf 'Refusing to uninstall without --yes\n' >&2
-    exit 2
-  fi
-
-  backup="$PREFIX/.rollback"
-  if [ -L "$backup" ] || [ ! -f "$backup/chosdm-owned" ]; then
-    printf 'No CHOSDM rollback data found at %s; refusing destructive uninstall\n' "$backup" >&2
+  if [ ! -x "$PREFIX/bin/reverse.sh" ]; then
+    printf 'CHOSDM uninstaller is missing: %s\n' "$PREFIX/bin/reverse.sh" >&2
     return 1
   fi
-  saved_desktop=$(cat "$backup/desktop-path")
-
-  restore_file() {
-    key=$1
-    target=$2
-    if [ ! -f "$backup/recorded/$key" ]; then
-      printf 'Missing rollback record for %s\n' "$target" >&2
-      return 1
-    fi
-    if [ -f "$backup/original/$key" ]; then
-      mkdir -p "$(dirname "$target")"
-      tmp=$(mktemp "$(dirname "$target")/.desktopmod-restore.XXXXXX")
-      cp -p "$backup/original/$key" "$tmp"
-      mv -f "$tmp" "$target"
-    elif [ -f "$backup/absent/$key" ]; then
-      rm -f "$target"
-    else
-      printf 'Invalid rollback record for %s\n' "$target" >&2
-      return 1
-    fi
-  }
-
-  restore_file desktop/Terminal.url "$saved_desktop/Terminal.url"
-  restore_file logs/sync.lock "$PREFIX/logs/sync.lock"
-  restore_file logs/chosdm-files.txt "$PREFIX/logs/chosdm-files.txt"
-  restore_file logs/launcher.log "$PREFIX/logs/launcher.log"
-  restore_file logs/launch.queue "$PREFIX/logs/launch.queue"
-  restore_file etc/folders.json "$PREFIX/etc/folders.json"
-  restore_file bin/desktopmod-icon "$PREFIX/bin/desktopmod-icon"
-  restore_file bin/desktopmod-watch "$PREFIX/bin/desktopmod-watch"
-  restore_file bin/desktopmod-open "$PREFIX/bin/desktopmod-open"
-  restore_file bin/desktopmod "$PREFIX/bin/desktopmod"
-
-  prefix_created=0
-  [ -f "$backup/directories-created/prefix" ] && prefix_created=1
-  [ -f "$backup/directories-created/desktop" ] && rmdir "$saved_desktop" 2>/dev/null || :
-  [ -f "$backup/directories-created/bin" ] && rmdir "$PREFIX/bin" 2>/dev/null || :
-  [ -f "$backup/directories-created/etc" ] && rmdir "$PREFIX/etc" 2>/dev/null || :
-  [ -f "$backup/directories-created/logs" ] && rmdir "$PREFIX/logs" 2>/dev/null || :
-  rm -rf "$backup"
-  [ "$prefix_created" -eq 1 ] && rmdir "$PREFIX" 2>/dev/null || :
-  printf 'CHOSDM reversed; restored pre-install files\n'
+  "$PREFIX/bin/reverse.sh" --prefix "$PREFIX" "$@"
 }
 
 case "${1:-}" in
   check) check ;;
   status) status ;;
+  version) version ;;
   sync) sync ;;
-  uninstall) uninstall "${2:-}" ;;
+  uninstall) shift; uninstall "$@" ;;
   *) usage; exit 2 ;;
 esac

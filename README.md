@@ -12,6 +12,7 @@ CHOSDM contains a browser desktop interaction preview, a reversible manifest/lau
 - `desktopmod/bin/desktopmod-watch` - consumes the append-only launch queue
 - `native/desktopmod-icon.c` - diagnostic plus explicit ordinary-window preview client
 - `.github/workflows/build-native.yml` - builds aarch64 and x86_64 clients
+- `.github/workflows/wayland-headless.yml` - runs headless compositor and synthetic-input tests
 
 ## Preview and drag/drop
 
@@ -26,32 +27,39 @@ Open `http://localhost:4173` in Chrome. The preview persists its layout in brows
 
 The preview runs in the browser; it is **not** the ChromeOS system desktop. Browser security restrictions can also limit opening `chrome://` or local file targets.
 
-## ChromeOS install and reversal
+## ChromeOS installation and removal
 
-The system install writes under `/usr/local/desktopmod` and the ChromeOS user's `MyFiles/Desktop`. It may require root in the target shell. Review the resolved paths and output; do not install if they are not the intended locations:
+The GitHub release installer supports ChromeOS user-space tools on aarch64 and x86-64 when matching release archives exist. It installs under `/usr/local/desktopmod`, verifies the release SHA-256, preserves configuration and logs, and does not change ChromeOS system files or rootfs verification.
 
 ```sh
-sh ./install.sh
-/usr/local/desktopmod/bin/desktopmod check
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh | bash
+```
+
+Inspect the script first if preferred:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/install.sh
+less install.sh
+bash install.sh
+```
+
+Check the installed release and files:
+
+```sh
+/usr/local/desktopmod/bin/desktopmod version
 /usr/local/desktopmod/bin/desktopmod status
+/usr/local/desktopmod/bin/desktopmod check
 ```
 
-The installer saves pre-install copies and records files it creates. Reverse a new installation with:
+Re-run the installer to upgrade. To uninstall, the script displays its owned paths and asks for confirmation:
 
 ```sh
-sh ./reverse.sh --yes
+curl -fsSL https://raw.githubusercontent.com/Linux-Philippines-Found/CHOSDM/main/reverse.sh | bash
 ```
 
-This restores files that existed before install, removes files CHOSDM created, and leaves unrelated files alone. Existing installations without `.rollback` data are deliberately not deleted automatically. Install the optional Wayland binary only after the installer has recorded the target path; it will be included in reversal:
+Configuration, logs, unrelated files, and Files-app shortcuts are preserved by default. See [docs/installation.md](docs/installation.md) for dry-run removal, optional data purging, prerequisites, recovery, release assets, and compatibility limits.
 
-```sh
-sha256sum -c desktopmod-icon.sha256
-install -m 0755 desktopmod-icon /usr/local/desktopmod/bin/desktopmod-icon
-```
-
-The queue and launcher log are group-writable by `chronos` when that group is available, so the session user can append activations even when installation was performed as root.
-
-`MyFiles/Desktop` is a directory in the ChromeOS Files app, not Ash's wallpaper desktop. A generated `Terminal.url` there is only a file; it does not register or display a ChromeOS desktop icon.
+**Important:** this release does not provide native Ash wallpaper desktop icons. `MyFiles/Desktop` is a Files-app directory, not the Ash desktop. The standalone Wayland client is a diagnostic/ordinary-window preview and is not installed by the release installer.
 
 ## Launcher queue
 
@@ -73,6 +81,8 @@ tail -n 20 /usr/local/desktopmod/logs/launcher.log
 ## Native ChromeOS feasibility
 
 For the source-backed architecture review and approach comparison, see the [native feasibility report](docs/native-feasibility.md).
+For the Ash-owned integration, App Service, distribution, and VM-testing roadmap, see [Ash integration roadmap](docs/ash-integration-roadmap.md).
+For the source-level Ash classes, lifecycle, stacking, input, and drag/drop findings, see [Ash source integration points](docs/ash-source-integration.md).
 
 ChromeOS Ash includes Exo's Wayland server. The Wayland socket is an IPC endpoint, not permission to insert a surface into the wallpaper/desktop layer.
 
@@ -99,14 +109,29 @@ XDG_RUNTIME_DIR=/run/chrome WAYLAND_DISPLAY=wayland-0 \
 
 That preview window is not a desktop icon surface and implements no icon-grid drag/drop.
 
-Build both supported architectures by pushing a `native/` change or running the "Build CHOSDM Wayland client" workflow. The artifacts are separate (`desktopmod-icon-aarch64` and `desktopmod-icon-x86_64`). Builds are CI targets; they are not yet verified on hana-rev3 hardware.
+The "Validate, build, and release CHOSDM" workflow cross-builds diagnostic binaries for aarch64 and x86-64 and packages architecture-specific user-space releases. A verified `vX.Y.Z` tag publishes the assets and `SHA256SUMS`. The diagnostic binaries are not installed by `install.sh`, are ordinary Wayland clients, and have not been verified on Chromebook hardware or against every ChromeOS system-library ABI.
 
 The least invasive working alternatives today are the browser preview for drag/drop experimentation and ChromeOS's own launcher/shelf or Files shortcuts for actual app/file access. Chrome Apps are deprecated; see [Chrome's migration guidance](https://developer.chrome.com/docs/apps/migration/). Neither alternative adds icons to the wallpaper.
+
+The [headless Wayland test guide](docs/wayland-headless-testing.md) explains native compilation and Weston smoke testing. The [interactive input test guide](docs/wayland-input-testing.md) covers synthetic pointer testing and compositor restart behavior. Passing either does not demonstrate Ash wallpaper integration.
+
+### ChromeOS compatibility and breakage risk
+
+Risk is capability-dependent rather than a single probability:
+
+- **Damage to ChromeOS system files or rootfs verification:** low. The installer is user-space only and targets `/usr/local/desktopmod`, temporary prefixes, or explicitly selected paths. It does not request rootfs verification changes. A real ChromeOS policy, permission, or future update could still block installation or remove compatibility.
+- **Browser preview regressions:** low to moderate. Browser storage, drag/drop, URL, and file behavior varies by ChromeOS browser version and permissions. It is isolated from Ash and should not place icons on the desktop.
+- **Launcher and app-opening failures:** moderate to high. `desktopmod-open` depends on `xdg-open` or host-specific `DESKTOPMOD_LAUNCH_CMD`, and ChromeOS does not provide a stable public shell API for all Chrome, ARC, and Crostini applications.
+- **Native desktop-icon failure:** high/expected. CHOSDM has no supported Ash wallpaper-surface role and cannot create desktop icons from an external Wayland client. The native binary is an ordinary-window diagnostic preview.
+- **Future ChromeOS update breakage:** moderate, especially for private Exo/Aura behavior or system-library ABI changes. Verified release tags and ordinary Wayland protocol tests reduce generic build risk, but do not prove Ash integration.
+
+A current simulated Weston run passed native compilation, registry discovery, `xdg_toplevel` setup, shared-memory rendering, and generic compositor behavior. The container's interactive X11 pointer simulation did not deliver pointer enter and did not complete synthetic click coverage. These results do not simulate Ash, Exo, ChromeOS permissions, desktop stacking, or app launching. Do not interpret a passing Weston test as evidence that CHOSDM can safely add icons to ChromeOS's desktop.
 
 ## Automated checks
 
 ```sh
+npm ci
 sh ./test.sh
 ```
 
-The harness uses a unique temporary directory, tests restoring pre-existing manifest/desktop files and preserving an unrelated file, then removes only its own test files.
+Installer tests use temporary prefixes and mocked release downloads; they do not touch `/usr/local/desktopmod` or a Chromebook installation.

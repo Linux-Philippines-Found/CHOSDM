@@ -1,0 +1,44 @@
+name: Headless Wayland client test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless-wayland:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Wayland and Weston dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libwayland-bin \
+            libwayland-dev \
+            pkg-config \
+            wayland-protocols \
+            weston \
+            xdotool \
+            xvfb
+      - name: Verify native client with headless Weston
+        env:
+          CHOSDM_WAYLAND_ARTIFACTS: ${{ runner.temp }}/chosdm-wayland-diagnostics
+        run: bash tests/wayland-headless.sh
+      - name: Verify synthetic pointer input and compositor recovery
+        env:
+          CHOSDM_WAYLAND_ARTIFACTS: ${{ runner.temp }}/chosdm-wayland-diagnostics
+        run: bash tests/wayland-input.sh
+      - name: Upload compositor and client diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chosdm-headless-wayland-diagnostics
+          path: ${{ runner.temp }}/chosdm-wayland-diagnostics/
+          if-no-files-found: warn
