@@ -118,6 +118,35 @@ The least invasive working alternatives today are the browser preview for drag/d
 
 The [headless Wayland test guide](docs/wayland-headless-testing.md) explains native compilation and Weston smoke testing. The [interactive input test guide](docs/wayland-input-testing.md) covers synthetic pointer testing and compositor restart behavior. Passing either does not demonstrate Ash wallpaper integration.
 
+## C-First Native Architecture
+
+CHOSDM is being redesigned around independent C modules for desktop state, rendering data, interaction, persistence, widgets, and diagnostics. The current Wayland C client remains a diagnostic only: ChromeOS Exo exposes private window-management interfaces, but the reviewed container mappings do not include the wallpaper desktop layer. Native icons therefore require a first-party Ash host/API shipped to stock ChromeOS; the installer does not install an Ash layer.
+
+Architecture and evidence:
+
+- [C-first system architecture](docs/c-first-architecture.md)
+- [ChromeOS communication bridge and interface survey](docs/chromeos-communication-bridge.md)
+- [Ash desktop-layer integration](docs/desktop-layer-integration.md)
+- [C module boundaries, ABI, IPC and dependencies](docs/native-module-design.md)
+- [Staged implementation roadmap](docs/implementation-roadmap.md)
+- [Technical risks and release gates](docs/technical-risks.md)
+
+The installer does not install the native diagnostic binary. On an x86_64 VM, inspect advertised interfaces without creating a surface:
+
+```sh
+curl -fL https://github.com/Linux-Philippines-Found/CHOSDM/releases/download/v1.2.3/desktopmod-icon-v1.2.3-x86_64 \
+  -o /tmp/desktopmod-icon
+chmod 0755 /tmp/desktopmod-icon
+test ! -e /usr/local/desktopmod/bin/desktopmod-layer-probe || exit 1
+cp /tmp/desktopmod-icon /usr/local/desktopmod/bin/desktopmod-layer-probe
+chmod 0755 /usr/local/desktopmod/bin/desktopmod-layer-probe
+XDG_RUNTIME_DIR=/run/chrome WAYLAND_DISPLAY=wayland-0 \
+  /usr/local/desktopmod/bin/desktopmod-layer-probe --probe
+rm -f /usr/local/desktopmod/bin/desktopmod-layer-probe
+```
+
+The published binary reports protocol globals only. It does not prove wallpaper ownership or input stacking. It was built on Ubuntu; ChromeOS may reject it if a compatible Wayland client library is unavailable, which is not evidence that Exo lacks the globals. A build from the current source also prints a remote-shell assessment. Chromium source maps its supported surface containers to the active desk and system-modal UI, not the desktop layer.
+
 ### ChromeOS compatibility and breakage risk
 
 Risk is capability-dependent rather than a single probability:
@@ -125,10 +154,12 @@ Risk is capability-dependent rather than a single probability:
 - **Damage to ChromeOS system files or rootfs verification:** low. The installer is user-space only and targets `/usr/local/desktopmod`, temporary prefixes, or explicitly selected paths. It does not request rootfs verification changes. A real ChromeOS policy, permission, or future update could still block installation or remove compatibility.
 - **Browser preview regressions:** low to moderate. Browser storage, drag/drop, URL, and file behavior varies by ChromeOS browser version and permissions. It is isolated from Ash and should not place icons on the desktop.
 - **Launcher and app-opening failures:** moderate to high. `desktopmod-open` depends on `xdg-open` or host-specific `DESKTOPMOD_LAUNCH_CMD`, and ChromeOS does not provide a stable public shell API for all Chrome, ARC, and Crostini applications.
-- **Native desktop-icon failure:** high/expected. CHOSDM has no supported Ash wallpaper-surface role and cannot create desktop icons from an external Wayland client. The native binary is an ordinary-window diagnostic preview.
+- **Native desktop-icon failure:** **blocked on existing stock ChromeOS.** CHOSDM has no supported Ash wallpaper-surface role and cannot create desktop icons from an external Wayland client, extension, WebUI, service, or `/usr/local` package. Developer Mode/root do not provide a legitimate plugin API. Patching or injecting Chrome/Ash binaries is unsupported and update-incompatible. The native binary is only an ordinary-window diagnostic preview.
 - **Future ChromeOS update breakage:** moderate, especially for private Exo/Aura behavior or system-library ABI changes. Verified release tags and ordinary Wayland protocol tests reduce generic build risk, but do not prove Ash integration.
 
 A current simulated Weston run passed native compilation, registry discovery, `xdg_toplevel` setup, shared-memory rendering, and generic compositor behavior. The container's interactive X11 pointer simulation did not deliver pointer enter and did not complete synthetic click coverage. These results do not simulate Ash, Exo, ChromeOS permissions, desktop stacking, or app launching. Do not interpret a passing Weston test as evidence that CHOSDM can safely add icons to ChromeOS's desktop.
+
+There is no stock-ChromeOS deployment path to genuine desktop icons without a first-party Ash feature or official platform API. A custom ChromiumOS image or rootfs/binary patch may prove source feasibility but cannot satisfy the existing-installation mission. Users should not flash or replace ChromeOS to use CHOSDM's native icon concept.
 
 ## Installer output
 

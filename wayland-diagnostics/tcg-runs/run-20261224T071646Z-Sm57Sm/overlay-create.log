@@ -1,0 +1,1 @@
+Formatting '/workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/overlay.qcow2', fmt=qcow2 cluster_size=65536 extended_l2=off compression_type=zlib size=11102403072 backing_file=/workspaces/cros-vm/chromiumos_test_image.bin backing_fmt=raw lazy_refcounts=off refcount_bits=16

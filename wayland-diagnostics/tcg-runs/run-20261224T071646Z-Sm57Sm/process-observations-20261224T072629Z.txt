@@ -1,0 +1,33 @@
+sample_utc=2026-12-24T07:26:29Z
+
+QEMU process:
+    PID    PPID    PGID     SID STAT     ELAPSED                  STARTED %CPU %MEM   RSS COMMAND
+   9654    9653    9622    9622 Sl+        09:40 Thu Dec 24 07:16:49 2026 90.8 27.8 2261168 qemu-system-x86_64 -name chosdm-r144-tcg-lab -machine pc-i440fx-8.2 -accel tcg,thread=multi -cpu max -m 2048 -smp 2 -device virtio-rng-pci -device virtio-scsi-pci,id=scsi -drive if=none,id=hd,file=/workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/overlay.qcow2,format=qcow2,cache=none -device scsi-hd,drive=hd,bootindex=0 -device virtio-net-pci,netdev=net0 -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2223-:22 -vga virtio -display none -vnc 127.0.0.1:0 -device usb-ehci,id=ehci -device usb-tablet -device virtio-keyboard-pci -serial file:/workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/serial.log -monitor stdio -D /workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/qemu-debug.log -d guest_errors,unimp -pidfile /workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/qemu.pid
+
+Parent process:
+    PID    PPID    PGID     SID STAT     ELAPSED                  STARTED COMMAND
+   9653    9622    9622    9622 S+         09:40 Thu Dec 24 07:16:49 2026 timeout --foreground 600 /workspaces/CHOSDM/Development/start-chromiumos-tcg-lab.sh _run-qemu /workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm 2048 2 2223
+
+QEMU signal/status fields:
+State:	S (sleeping)
+PPid:	9653
+NSpid:	9654
+SigPnd:	0000000000000000
+SigBlk:	0000000010002240
+SigCgt:	0000000100024043
+
+Loopback listeners:
+LISTEN 0      1          127.0.0.1:5900       0.0.0.0:*    users:(("qemu-system-x86",pid=9654,fd=13))
+LISTEN 0      100        127.0.0.1:6080       0.0.0.0:*    users:(("websockify",pid=11144,fd=3))     
+LISTEN 0      1          127.0.0.1:2223       0.0.0.0:*    users:(("qemu-system-x86",pid=9654,fd=11))
+
+Overlay size:
+14M	/workspaces/CHOSDM/wayland-diagnostics/tcg-runs/run-20261224T071646Z-Sm57Sm/overlay.qcow2
+
+Serial bytes: 0
+
+QEMU stderr tail:
+[W][01630.550456] pw.conf      | [          conf.c: 1031 try_load_conf()] can't load config client.conf: No such file or directory
+[E][01630.550555] pw.conf      | [          conf.c: 1060 pw_conf_load_conf_for_context()] can't load config client.conf: No such file or directory
+
+QEMU debug bytes: 0

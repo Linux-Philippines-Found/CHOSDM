@@ -69,3 +69,67 @@ Only add an Exo protocol if there is a concrete need for a separately running cl
 An Ash change must be built and tested as part of the platform. The [ChromiumOS Developer Guide](https://www.chromium.org/chromium-os/developer-library/guides/development/developer-guide/) covers obtaining source, building, installing, and testing ChromiumOS. Expect ongoing rebases/rebuilds across ChromeOS releases and validation for target boards, multi-display, desks, tablet mode, overview, shelf/work area, accessibility, lock/session transitions, persistence, and input. This repository cannot validate those behaviors without an appropriate ChromeOS build and device.
 
 **Bottom line:** external window clients and current supported extension interfaces do not meet the native desktop-icon requirement. A focused Ash/ChromeOS platform implementation is feasible in principle, but it is a platform fork/change—not an installable overlay—and its compatibility and release costs must be accepted.
+
+## Existing-stock-ChromeOS re-evaluation
+
+The mission is not met by any reviewed mechanism that can run on an ordinary ChromeOS installation. No stock-runtime extension point was found that lets an external process add a view, container, or desktop-icon role to Ash.
+
+### Runtime extension-point classification
+
+| Proposed approach | Existing stock ChromeOS | Developer Mode / root | Modifies existing binaries | Custom ChromeOS build | Classification |
+|---|---|---|---|---|---|
+| Chrome extension, PWA, kiosk app, or app window | Can run in supported Chrome contexts | No special access required for normal app windows | No | No | **Unsupported for desktop icons**; it is a normal browser/app window, not Ash-owned wallpaper UI |
+| `chrome.wallpaper` extension API | Works for changing the wallpaper image | No | No | No | **Unsupported for icons**; source confirms it changes/persists wallpaper data, not shell containers or hit targets |
+| Chrome app window / `chrome.windows` placement API | Can create and bound browser/app windows | No | No | No | **Unsupported for icons**; Ash remains compositor/window manager and controls placement |
+| Standard or Aura/xdg-shell Wayland client | Ordinary Exo can create a normal surface | May expose private globals, permissions vary | No | No | **Unsupported for icons**; no desktop-icon container or wallpaper role |
+| External service with D-Bus/Mojo | Some ChromeOS services accept narrowly scoped system requests | Some privileged services require permissions | No Ash bridge exists | Small Ash bridge would still require a platform build | **Unsupported today**; no existing App Service or desktop placement endpoint for an external daemon |
+| Privileged WebUI / extension embedding Ash `views::Widget` | No public stock mechanism was found to host one in the desktop layer | Hypothetical source modifications would be needed | Likely yes for Ash/Chrome integration code | Required unless upstream accepts an API | **Unsupported/hypothetical**; WebView proves generic Views embedding, not desktop-layer authorization |
+| Developer-mode rootfs remount plus Chrome/Ash binary patch | No | Required | Required | No if patching the exact downloaded image, but a matching build still needed | **Unsupported/unsafe**; binary and ABI coupling, security risk, update loss, no maintenance contract |
+| `LD_PRELOAD`, process injection, or memory/byte patching | No | Required | Required | No matching custom build may be needed if patching exact binary, but exact code still must be designed | **Unsupported/unsafe**; interception of Chrome/Ash internals is not a supported plugin ABI |
+| Downstream modification of Ash in a matching ChromiumOS build | No | Usually used to install/test the image | The release build replaces the OS's Ash/Chrome binaries | Required | **Not deployable for existing stock installations**; disallowed by CHOSDM's mission |
+| Upstream first-party Ash desktop-icon feature/API | Would work on stock installations only after the image ships the feature | No if distributed as normal ChromeOS | No for users | Upstream platform change is required during development | **The smallest legitimate stock path**, but it does not exist today |
+
+### Existing system services and extension boundaries
+
+- App Service supplies per-profile app names, readiness, icons, and launch operations. It is profile/in-process infrastructure in Chrome/Ash; it is not an external desktop-placement API.
+- The Chrome wallpaper extension API sends wallpaper settings through an Ash/Chrome Mojo boundary. It can change wallpaper content; it does not expose Ash shell containers or desktop icon hit targets.
+- Exo consumes Wayland clients and creates compositor-managed windows. Its private Aura shell requests do not include a wallpaper/desktop-icon role.
+- ChromeOS system D-Bus and `debugd` services do not provide a supported Ash-shell-container or App Service view insertion endpoint reviewed here.
+- Chrome extensions run in a browser/extension security context. They cannot obtain parent authority over the Ash root windows or create a `RootWindowController` child.
+- Public `views::Widget`, `WebView`, or `chrome.app.window` capabilities do not imply access to Ash's private shell container hierarchy.
+
+### Developer Mode and writable system locations
+
+Developer Mode may permit a user to modify the local system or disable normal verified-boot protections. It does not create a supported Ash extension mechanism.
+
+- Root access or writable `/usr/local` is insufficient if Chrome/Ash itself still expects the signed rootfs and fixed binary layout.
+- Remounting or disabling verified rootfs protections could permit replacing or patching Chrome/Ash binaries, but this breaks the platform security model and requires exact release/board matching.
+- `/usr/local` can hold CHOSDM user-space tools but cannot add code into the already-running Chrome/Ash process in a supported or secure way.
+- Replacing a shared library, launcher script, Chrome executable, or in-memory Ash state would need new ABI knowledge for every ChromeOS revision and could compromise sandbox, session, or enterprise behavior.
+- ChromeOS updates can replace rootfs partitions or restore binaries. The feature must detect image/revision incompatibility and disable itself rather than silently relying on stale offsets or symbols.
+
+These approaches are technically possible only as an invasive local experiment, not as a deployable stock-ChromeOS product. They would require Developer Mode/root, modify existing system binaries or process state, and are not resilient across ChromeOS updates.
+
+### Update survival
+
+No current runtime extension mechanism supports update survival:
+
+- Ash container IDs, root ownership, window layout, App Service APIs, and Chrome binary internals can change by ChromeOS revision.
+- A patched Chrome binary or injected library would be tied to exact hashes and build IDs. It could fail safely only with strict image-ID allowlists and a preflight compatibility check.
+- ChromeOS stable-channel updates do not preserve third-party binary patches. Users could lose, corrupt, or disable CHOSDM after an update or recovery operation.
+- A stock-safe release is therefore not a user-space package; it requires an official Ash desktop-icon API or a first-party feature delivered through ChromeOS updates.
+
+## Smallest platform change needed
+
+The smallest legitimate platform change is an Ash-owned desktop-icon subsystem, implemented upstream or in a platform branch, that exposes no arbitrary external desktop-surface authority.
+
+A deployable design would add:
+
+1. A first-party Ash container/view for desktop icons, owned and created per display root.
+2. Explicit stacking and visibility rules below normal desk windows and above wallpaper, excluding lock/sign-in/secure UI.
+3. Profile-scoped layout storage and App Service integration in the Chrome/Ash boundary.
+4. App Service icon loading and launch operations, with readiness and app-removal observers.
+5. Desktop interaction support: hit-testing, keyboard/accessibility, drag/drop, folders, context menus, desks, displays, and session transitions.
+6. A narrow, platform-owned, versioned API only if a separately running CHOSDM process is genuinely required. It would not be exposed to arbitrary Wayland or extension clients.
+
+Until such a feature is shipped by ChromeOS, the deployable result for existing stock installations is **not native wallpaper desktop icons**. The correct fallback is browser preview plus Launcher/Shelf/Files; neither is a substitute for the mandatory Ash-owned surface.

@@ -1,0 +1,13 @@
+started_utc=2026-12-24T07:16:46Z
+host_arch=x86_64
+qemu=QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+accelerator=tcg,thread=multi
+machine=pc-i440fx-8.2
+ram_mib=2048
+vcpus=2
+disk_controller=virtio-scsi-pci plus scsi-hd, bootindex=0
+network=user plus virtio-net-pci, loopback SSH hostfwd=2223
+vnc=127.0.0.1:5900
+source_image=/workspaces/cros-vm/chromiumos_test_image.bin
+source_image_stat=11102403072 bytes, mtime 2026-12-23 03:26:42.669795161 +0000
+watch_timeout_seconds=600

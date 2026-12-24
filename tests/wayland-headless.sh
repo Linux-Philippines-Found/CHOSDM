@@ -101,6 +101,10 @@ for global in wl_compositor wl_shm xdg_wm_base; do
   grep -q "^${global} version=" "$PROBE_LOG" ||
     fail "The compositor did not advertise required global $global."
 done
+grep -q '^ChromeOS shell interface assessment:$' "$PROBE_LOG" ||
+  fail "The registry probe omitted the ChromeOS shell interface assessment."
+grep -q '^  desktop-layer verdict: NOT ESTABLISHED' "$PROBE_LOG" ||
+  fail "The registry probe did not distinguish discovery from desktop integration."
 printf 'Registry probe: connected; required globals found.\n'
 
 timeout 15s "$CLIENT" --smoke-test >"$SMOKE_LOG" 2>&1 ||

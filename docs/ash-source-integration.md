@@ -2,7 +2,7 @@
 
 **Scope:** Identify source-backed integration points for genuine icons on the existing Ash wallpaper desktop. This is a source review, not an implementation or a claim that the proposed component has been built.
 
-**Source version:** Links below target Chromium `main`. Before implementation, pin the same files to the Chromium revision used by the target ChromiumOS image; container IDs, lifecycle details, and dependencies can change.
+**Source version:** Original review links target Chromium `main`. Follow-up target pin: Chrome 137.0.7151.137 corresponds to public Chromium tag commit `592377329b52f255d5f7fc6be8e4141bee793413` ([tag](https://chromium.googlesource.com/chromium/src/+/refs/tags/137.0.7151.137)). The physical target is ChromeOS 16267.66.0 on hana-rev3; the public Chrome tag is a close browser-source pin, not verified as the exact platform buildspec. R144 VM and current `main` are separate references. See [communication bridge exact enforcement trace](chromeos-communication-bridge.md#exact-enforcement-boundary-and-call-path).
 
 ## Conclusion
 
@@ -72,6 +72,20 @@ The least-complex native path is to preserve its JSON item/layout semantics and 
 
 The current native Wayland client likewise only has standard `xdg-shell` behavior and an explicitly ordinary-window preview; it has no path to `RootWindowController` or shell containers. See the [native feasibility report](native-feasibility.md) and [Ash integration roadmap](ash-integration-roadmap.md).
 
+## External-client enforcement boundary (targeted follow-up)
+
+**Verified against public Chrome 137 source tag, subject to the buildspec caveat above:** Exo does not use a blanket “external clients may not create surfaces” check. Socket permissions decide who can connect; the server's `SecurityDelegate` decides whether private globals such as remote-shell are advertised; protocol role handlers decide what an accepted surface can become. Exo's role assignment prevents a surface from acquiring conflicting roles. `xdg-shell` assigns an ordinary toplevel role; remote-shell V1/V2 maps only its defined container enum to active-desk or system-modal. Ash then owns the Aura parent/container and input target tree. No client request selects arbitrary Ash container IDs or installs a child into `RootWindowController`.
+
+**Inferred from the source ownership boundary:** the decisive blocker is not one authorization check that rejects a “desktop icon” request. That request does not exist. A client can be authorized to connect and still lack the protocol operation and Ash registration authority needed for wallpaper-level stacking. Adding a new Exo enum alone would not be sufficient unless Ash also owns and authorizes the target container, session lifecycle, and input policy.
+
+**Untested on hana-rev3:** runtime socket permissions, remote-shell global advertisement and request behavior, exact ChromeOS platform patches/buildspec, and any installed system-extension or policy-specific service registration. The target's Chrome version identifies the public source tag but does not alone prove the full ChromeOS manifest revision. Do not transfer the R144 VM or current-main runtime result to hana.
+
+**Existing integration candidates:** Native Messaging can launch/communicate with a native host from an authorized Chrome extension; App Service and Ash Mojo are Chrome/profile-owned; session D-Bus is lifecycle-oriented; system extensions are registered APIs; accessibility integration provides assistive/settings capabilities. No reviewed candidate accepts registration of an Ash-owned wallpaper child. These paths could supply data or launch operations after an Ash component exists, not the component's root parenting.
+
+**Smallest missing capability:** a stock-delivered Ash-owned registration/host boundary for a persistent desktop view with per-root lifecycle, explicit wallpaper-to-app stacking, blank-area pass-through, and icon-targeted input. The host may keep all functionality in Ash, or expose a narrow bridge to a C runtime. C-first remains optional; the current source does not demonstrate that an external process is required.
+
+**Strongest stock-compatible hypothesis:** an extension plus Native Messaging host may be usable for optional model/app IPC if policy and host registration allow it. It is not a desktop integration hypothesis. The falsifier is a read-only, non-root inventory on hana of installed/authorized extension and system-extension APIs, D-Bus methods, Mojo endpoints, and Exo globals, followed by checking whether any accepts a request for an Ash-owned wallpaper child and desktop-scoped hit testing. Repeat separately on R144. Any absent method, denial, or only desk/system-modal surface falsifies that endpoint as the required boundary.
+
 ## Source-backed versus unresolved
 
 **Confirmed from the reviewed source:**
@@ -81,6 +95,8 @@ The current native Wayland client likewise only has standard `xdg-shell` behavio
 - Ash has a platform drag/drop controller; App List has app-grid-specific drag/drop implementations.
 - App Service provides app registry observation and Chrome-side icon/launch facilities, not desktop positions or rendering.
 - The reviewed shell container IDs do not define a desktop-icon layer.
+
+**Existing-stock-ChromeOS conclusion:** No reviewed public or runtime mechanism is a legitimate Ash extension point for a third-party desktop-icon surface. Developer Mode or root can enable local binary experimentation, but it cannot grant Chrome/Ash an unsupported public plugin API. Patching, injection, or rootfs remounting requires modifying system binaries/process state, breaks verified/update guarantees, and is not update-safe. It must not be classified as a stock-user deployment path.
 
 **Not established by this source review:**
 

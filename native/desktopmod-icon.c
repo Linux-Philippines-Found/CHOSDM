@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/types.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -34,9 +35,16 @@ static int configured;
 static uint32_t compositor_version;
 static int probe_mode;
 static int preview_mode;
+static int role_test_window_mode;
 static int smoke_test_mode;
 static int pointer_inside;
 static int left_button_pressed;
+static int has_aura_shell;
+static int has_remote_shell_v1;
+static int has_remote_shell_v2;
+static int seat_has_pointer;
+static int seat_has_keyboard;
+static int seat_has_touch;
 
 static int input_trace_enabled(void) {
   const char *enabled = getenv("DESKTOPMOD_WAYLAND_INPUT_TRACE");
@@ -263,7 +271,7 @@ static void pointer_button(void *data, struct wl_pointer *wl_pointer, uint32_t s
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
       left_button_pressed = pointer_inside;
     } else {
-      if (left_button_pressed && pointer_inside) {
+      if (left_button_pressed && pointer_inside && !role_test_window_mode) {
         queue_activation();
       }
       left_button_pressed = 0;
@@ -290,6 +298,10 @@ static const struct wl_pointer_listener pointer_listener = {
 
 static void seat_capabilities(void *data, struct wl_seat *wl_seat, uint32_t capabilities) {
   (void)data;
+  (void)wl_seat;
+  seat_has_pointer = (capabilities & WL_SEAT_CAPABILITY_POINTER) != 0;
+  seat_has_keyboard = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+  seat_has_touch = (capabilities & WL_SEAT_CAPABILITY_TOUCH) != 0;
   if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
     pointer = wl_seat_get_pointer(wl_seat);
     wl_pointer_add_listener(pointer, &pointer_listener, NULL);
@@ -313,8 +325,15 @@ static const struct wl_seat_listener seat_listener = {
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version) {
   (void)data;
+  if (strcmp(interface, "zaura_shell") == 0) {
+    has_aura_shell = 1;
+  } else if (strcmp(interface, "zcr_remote_shell_v1") == 0) {
+    has_remote_shell_v1 = 1;
+  } else if (strcmp(interface, "zcr_remote_shell_v2") == 0) {
+    has_remote_shell_v2 = 1;
+  }
   if (probe_mode) {
-    printf("%s version=%u\n", interface, version);
+    printf("global name=%u interface=%s version=%u\n", name, interface, version);
   }
   if (strcmp(interface, wl_compositor_interface.name) == 0) {
     compositor_version = version < 4 ? version : 4;
@@ -347,6 +366,8 @@ int main(int argc, char **argv) {
     probe_mode = 1;
   } else if (argc == 2 && strcmp(argv[1], "--window-preview") == 0) {
     preview_mode = 1;
+  } else if (argc == 2 && strcmp(argv[1], "--xdg-role-test") == 0) {
+    role_test_window_mode = 1;
   } else if (argc == 2 && strcmp(argv[1], "--smoke-test") == 0) {
     smoke_test_mode = 1;
   } else {
@@ -354,7 +375,9 @@ int main(int argc, char **argv) {
             "This client cannot create ChromeOS desktop icons.\n"
             "Use --probe to inspect Wayland protocols, --smoke-test to create\n"
             "and render an ordinary surface, or --window-preview to leave an\n"
-            "ordinary application window open.\n");
+            "ordinary application window open. --xdg-role-test leaves an\n"
+            "explicitly labeled ordinary xdg window open for manual role tests;\n"
+            "it never launches an app or writes the launch queue.\n");
     return 2;
   }
 
@@ -378,6 +401,31 @@ int main(int argc, char **argv) {
   }
 
   if (probe_mode) {
+    printf("\nProbe context:\n");
+    printf("  uid=%lu euid=%lu\n", (unsigned long)getuid(), (unsigned long)geteuid());
+    printf("  XDG_RUNTIME_DIR=%s\n", getenv("XDG_RUNTIME_DIR") ?: "(unset)");
+    printf("  WAYLAND_DISPLAY=%s\n", getenv("WAYLAND_DISPLAY") ?: "(unset; libwayland default)");
+    printf("  connection=established\n");
+    printf("\nWayland bind results:\n");
+    printf("  wl_compositor=%s\n", compositor ? "bound" : "not bound");
+    printf("  wl_shm=%s\n", shm ? "bound" : "not bound");
+    printf("  xdg_wm_base=%s\n", xdg_wm_base ? "bound" : "not bound");
+    printf("  wl_seat=%s\n", seat ? "bound" : "not bound");
+    printf("  seat pointer=%s keyboard=%s touch=%s\n",
+           seat_has_pointer ? "advertised" : "not advertised",
+           seat_has_keyboard ? "advertised" : "not advertised",
+           seat_has_touch ? "advertised" : "not advertised");
+    printf("\nChromeOS-specific globals (advertisement only):\n");
+    printf("  zaura_shell=%s; not bound by this probe\n",
+           has_aura_shell ? "advertised" : "not advertised");
+    printf("  zcr_remote_shell_v1=%s; not bound by this probe\n",
+           has_remote_shell_v1 ? "advertised" : "not advertised");
+    printf("  zcr_remote_shell_v2=%s; not bound by this probe\n",
+           has_remote_shell_v2 ? "advertised" : "not advertised");
+    printf("\nInterpretation: global advertisement and basic bind results do not "
+           "prove authorization for private requests, Ash container placement, "
+           "stacking, or desktop input behavior.\n");
+    printf("Surface creation: none; desktop-layer capability: NOT ESTABLISHED\n");
     wl_registry_destroy(registry);
     wl_display_disconnect(display);
     return 0;
@@ -387,6 +435,11 @@ int main(int argc, char **argv) {
     fprintf(stderr,
             "desktopmod-icon: opening an ordinary xdg_toplevel window; "
             "this is not a desktop icon surface\n");
+  }
+  if (role_test_window_mode) {
+    fprintf(stderr,
+            "desktopmod-icon: opening an ordinary xdg_toplevel for diagnostics; "
+            "this cannot prove wallpaper integration and has no launch action\n");
   }
 
   if (!compositor || !shm || !xdg_wm_base) {
@@ -427,8 +480,14 @@ int main(int argc, char **argv) {
     return 1;
   }
   xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
-  xdg_toplevel_set_title(toplevel, "Terminal");
-  xdg_toplevel_set_app_id(toplevel, "org.linux-philippines.chosdm.terminal");
+  xdg_toplevel_set_title(toplevel,
+                         role_test_window_mode
+                             ? "CHOSDM xdg-shell role test (ordinary window)"
+                             : "Terminal");
+  xdg_toplevel_set_app_id(
+      toplevel, role_test_window_mode
+                    ? "org.linux-philippines.chosdm.xdg-role-test"
+                    : "org.linux-philippines.chosdm.terminal");
   xdg_toplevel_set_min_size(toplevel, ICON_WIDTH, ICON_HEIGHT);
   wl_surface_commit(surface);
 
